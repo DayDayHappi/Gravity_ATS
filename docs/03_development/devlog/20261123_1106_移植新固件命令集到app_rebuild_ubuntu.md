@@ -8,6 +8,11 @@
 （= `new_arch`，当时两者 tip 相同）仍是旧协议（`dfs_capture_start`/`dfs_video_start`/`rtmp_video_start`、
 裸档位 `video_resolution`、字符串 `photo_modes`）。需要把这套固件能力带到 Ubuntu 分支。
 
+> **⚠️ 更正（见 devlog `20261123_1430`）**：本文移植的是 `feat` 的 `3dfe495`，其中录像命令为
+> **位置式**（`{res} {fps} eis {eis} {codec}`）。真机验证发现固件**只接受关键字式**
+> （`{res} fps {fps} eis {eis} format {codec}`），已由上游 `59c8b6a` 修正；本文录像命令
+> 写法与长度（61 字节）**已过时**，以 `20261123_1430` 为准。
+
 **重要澄清**：该分支虽名为 "windows"，但 `git diff new_arch..feat` 的 ATS 主体是**固件协议迁移**，
 Windows 平台抽象层只是其中一部分。二者耦合点只有 5 个文件，故本次**只移植协议层**，不带入平台层。
 
