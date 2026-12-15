@@ -42,6 +42,8 @@
 | **固件命令族迁移到 `cam_run`**（photo/video/rtmp 启停）：`dfs_capture_start` → `cam_run photo`、`dfs_video_start/stop` → `cam_run video start/stop`、`rtmp_video_start <url>/rtmp_video_stop` → `cam_run live start <url>/stop` | 旧命令在升级固件后不再生效，photo/video/rtmp 全链路失败 | **待实施（Code Agent）**：仅改 5 个协议常量（ADR-011 唯一来源）。**用户已确认（2026-11-10）业务完成串无变化**，6 条 `*_EXPECT` 不改；`cam_set` 不改名。详见 [任务单](../03_development/archive/code_task_cam_run命令族迁移.md) |
 | **`ftp_server` 幂等判据缺失**：板端 FTP 已在运行时固件回 `[FTP] Ftp server is already running!!!`，而 `ftp_commands.FTP_START_EXPECT` 只认 `service launched success` → `start_ftp()` 判「FTP 服务启动失败」，photo/video 全 SKIP | **非冷启动必现**（板子未重启时 FTP 常驻）。历史实测 13 个 run 命中（`video_size_traverse` 20260909 ×3、`Rtmp` 20260910–11 ×5、`video_loop` 20260902/08、`download` 20260901、`stress` 20261106_105728），全部 photo/video SKIP。此前各轮多为冷启动故未暴露 | **待修复（Code Agent）**：`FTP_START_EXPECT` 增加 `already running` 幂等分支（回该串即视为已就绪，直接进入 connect 验证）。`ftp.py`/`ftp_commands.py` 会动到协议判据，建议先由 Document Agent 评估是否需 ADR。另固件有 `ftp_force_restar` 命令可用于重启 FTP 服务（未验证） |
 
+| **收尾 `input()` 阻塞自动上传 + `Ctrl+C` 中断误标 completed**：`main.py` 收尾 `_record_test_problem()` 用阻塞 `input()` 问「本次测试有什么问题？」，挡在 `upload_run()` 之前 → 上传必须人工按回车；且 `Ctrl+C` 停止时 `runner.py` 未置中断标记，`execution_state` 被标为 `completed`（应为 `aborted`） | 无人值守长跑（stress）无法自动上报，须人守终端；中断运行被误标为正常完成 | **待修复（Code Agent）**：彻底删除问题记录功能（ADR-019，用户 2026-12-11 拍板）+ `Ctrl+C` 置中断标记。任务单 [code_task_去交互化收尾自动上传.md](../03_development/archive/code_task_去交互化收尾自动上传.md) |
+
 ## ADR-016 真机门槛（待真机确认）
 
 - **UART 是否掉电重枚举**：冷启动/运行中 PowerCycle 后 EVB UART 是否消失并 USB 重枚举，需真机确认（`dmesg -w`/`udevadm monitor`）。**但无论结果如何，`SerialConsole.reconnect()` 都已实现且结构上必需**：若不重枚举则退化为幂等 reopen，若重枚举则是刚需。真机还需校准 `power_on_detect_timeout`/`reboot_delay`/serial reconnect timeout，禁止凭经验固定值。

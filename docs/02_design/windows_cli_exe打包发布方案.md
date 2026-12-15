@@ -51,7 +51,7 @@ exe 入口即 `ATS.main.main()`，所有现有 CLI 参数在 exe 下照常可用
 .\AtsCli.exe --list-scenarios
 ```
 
-**红线**：不要打成 `--windowed/--noconsole`。脚本有 `input()` 交互（WiFi 选择、结束 problem 询问），必须是控制台程序。
+**红线**：不要打成 `--windowed/--noconsole`。脚本有 `input()` 交互（WiFi 选择），必须是控制台程序。（注：结束 problem 询问已由 [ADR-019](decision_record/ADR-019-收尾去交互化与自动上传.md) 彻底删除。）
 
 **分发建议**：每场景配一个启动器 bat 固定常用参数（用户免记参数、免踩 `python3` 别名坑）：
 

@@ -81,6 +81,9 @@ class TestRunner:
             self.scenario_aborted = True
             logger.error("Scenario 已中止（abort_scenario / monitor-only UNRESPONSIVE），停止后续 cycle")
         except KeyboardInterrupt:
+            # ADR-019：Ctrl+C 停止等同 Scenario 中止，置中断标记供 main 上报
+            # execution_state=aborted（否则被误标 completed）。
+            self.scenario_aborted = True
             logger.warn("用户中断循环")
         return self.results
 

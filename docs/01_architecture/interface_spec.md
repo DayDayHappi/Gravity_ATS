@@ -105,7 +105,6 @@ python3 -m ATS.main --power-stress         # ⚠️ 实现文件 ATS/tools/power
 - **输出目录**（场景/日期/运行时间戳三级分层，date=`%Y%m%d`，run_ts=`%Y%m%d_%H%M%S`）：
   - 日志（所有场景）：`logs/<场景>/<date>/<run_ts>/`。
   - 报告：normal → `reports/<date>/<run_ts>/`；非 normal → `logs/<场景>/report/<date>/<run_ts>/`。
-  - 问题记录（所有场景）：`logs/<场景>/problem/<run_ts>.log`（不按天打散）。
 - **板端产物**：`/emmc/PIC/<时间戳目录>/Image_*.jpg`、`/emmc/VIDEO/<时间戳目录>/Video_*.h265`（大写目录，与手册不同）。
 
 ## 5. 敏感信息

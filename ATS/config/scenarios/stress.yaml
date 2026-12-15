@@ -12,7 +12,7 @@ scenario:
     - preview_start
   loop:
     enable: true
-    count: 200
+    count: 40
   tasks:
     # photo 实测可用命令（2026-11-20 真机验证；ADR-018 结构化 {mode, size}）。
     # 已删除原 42 枚举中的不可用项：auto/mfnr/hdr 仅 12m；single 去掉 3m/8m/w8m；

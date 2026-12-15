@@ -2,6 +2,22 @@
 
 > 只保留未完成任务，按优先级。
 
+## 🔴 P0 — 收尾去交互化：删除问题询问 + 全终止路径自动上传（待实施·Code Agent）
+
+**需求（用户 2026-12-11）**：`main.py` 收尾有阻塞式 `input()`（问「本次测试有什么问题？」，回车跳过），挡在 `upload_run()` 之前，导致上传必须人工按回车。要求**彻底删除**该询问，正常 / 异常 / 停止后**无需人工输入**即自动上传。
+
+**决策**：[ADR-019](../02_design/decision_record/ADR-019-收尾去交互化与自动上传.md)（Document Agent 定稿）。
+**任务单**：[code_task_去交互化收尾自动上传.md](../03_development/archive/code_task_去交互化收尾自动上传.md)（含精确锚点、验证、边界）。
+
+**要点**：
+- 删 `main.py` 的 `_record_test_problem()` + 调用 + `problem_root` 解析（`_resolve_output_dirs` 返回值回退为二元组）。
+- 收尾顺序调整为 `gen_report → close_run_logs → upload_run → close`（`close_run_logs` 仍在 `upload_run` 前，ADR-017 红线）。
+- `Ctrl+C` 停止：`runner.py` 置中断标记，`execution_state` 由 `completed` 修正为 `aborted`。
+- `logs/<场景>/problem/` 产物不再产生；`grep -rn "problem_root\|_record_test_problem" ATS/` 应 0 命中。
+- 保留 WiFi 交互；不动上传协议/清单/退出码语义。
+
+---
+
 ## ✅ 已完成 — photo 缩略图套用主图大小阈值致全模式假 FAIL（BUG-008）
 
 **已修复 + 真机验证通过**（devlog `20261105_1116`，Document Agent 复核）。
@@ -288,7 +304,7 @@ new = full[len(start_snapshot):] if full.startswith(start_snapshot) else full
 
 以下改动均已离线验证通过，**尚未真机验证**：
 
-- Scenario 层重构 + 第四次交接 4 项改动（TX/RX 时间戳、exec_async 去哨兵、RTMP heartbeat、测试结束询问）
+- Scenario 层重构 + 第四次交接 4 项改动（TX/RX 时间戳、exec_async 去哨兵、RTMP heartbeat、~~测试结束询问~~ **（2026-12-11 已由 ADR-019 删除，见顶部 P0）**）
 - 20260824 改动：normal 移除重复 ftp task、修复 `--no-interactive-wifi` 断链、WiFi 职责重划（ADR-008）、depends 字段清理（ADR-009）
 - 20260825 改动：ADR-010 PreviewManager 单例播放器源码已实施（design 层 devlog 留痕，见 [P1 验收项](#🟡-p1--adr-010-previewmanager-待真机验收)）
 - 20260826 改动：
