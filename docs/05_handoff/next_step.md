@@ -18,6 +18,24 @@
 
 ---
 
+## ✅ 已实施·待真机 — `stress` 场景启用板卡健康监测（monitor-only）
+
+**已实施（Code Agent，2026-12-15，devlog `20261215_1548`）**：`stress.yaml` 接线 monitor-only 健康监测（`health_monitor.enabled:true` + prepare `health_monitor_start` + cleanup 首位 `health_monitor_stop`），`power_switch_init`/`application/`/`runner.py`/`board_health.yaml`/契约校验零改动；离线 `--dry-run stress` exit 0 + `--list-scenarios` 正常；**真机（正常路径回归 + 死机路径）待验证**。
+
+**需求（用户 2026-12-15 拍板方案 A）**：`stress.yaml` 接入**仅监测**健康监测——死机识别后 FAIL + 中止，**不自动恢复**。
+
+**背景（真机 `logs/stress/20261211/20261211_225644`）**：板子在 `02:27:15` 静默型挂死（cycle 13 `photo[heif-3m]`），脚本**盲发 953 条命令、约 2h10m**（video FAIL 448 / rtmp 28 / photo SKIP 215），通过率跌至 30.7%。**健康监测从未运行**：`stress.yaml` 未声明 `health_monitor` → `enabled=false` → `ctx.board_health_monitor=None` → Runner `_recovery_checkpoint` 直接跳过。当前唯一启用健康监测的场景是 `recovery_validation.yaml`（配置缺口，非代码缺陷）。
+
+**任务单（已归档·已完成）**：[code_task_stress启用健康监测monitor-only_已完成.md](../03_development/archive/code_task_stress启用健康监测monitor-only_已完成.md)（含精确锚点、验收、边界）。
+
+**要点（纯场景配置，Level 1，无需新 ADR）**：
+- `stress.yaml` 增 `health_monitor.enabled: true`；**不增 `recovery` 块**（monitor-only）。
+- prepare 末尾加 `health_monitor_start`；cleanup 首位加 `health_monitor_stop`。
+- 预期：死机后 SUSPECTED → probe `confirm_failures:3` 次 → UNRESPONSIVE → `board_health FAIL` + `ScenarioAbort`（"最多发 3 次就停"）。
+- **前置风险已降**：BUG-007（FTP 盲区假 SUSPECTED）A+B 已离线修复（devlog `20261009_1051`，51 测过），但其真机回归待做；`inactivity_timeout:60s` 未与 photo 下载静默对齐，若真机见无害 SUSPECTED → 阈值校准（不改本任务）。
+
+---
+
 ## ✅ 已完成 — photo 缩略图套用主图大小阈值致全模式假 FAIL（BUG-008）
 
 **已修复 + 真机验证通过**（devlog `20261105_1116`，Document Agent 复核）。
