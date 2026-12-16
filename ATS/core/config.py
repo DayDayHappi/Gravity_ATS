@@ -58,9 +58,13 @@ _MODULE_FILE_MAP = {
     "wifi_check": "wifi", "wifi_scan": "wifi", "wifi_join": "wifi",
     "emmc": "emmc", "ftp": "ftp", "photo": "photo", "video": "video", "rtmp": "rtmp",
     # utest 每 case 一模块（ADR-012/D2），8 个 utest_<case> 共用 utest.yaml
+    # 旧固件 case 集（保留映射，便于回退；inactive case 不再声明于场景）
     "utest_efuse": "utest", "utest_filesystem": "utest", "utest_i2c": "utest",
     "utest_imu": "utest", "utest_pvt_auto": "utest", "utest_pvt": "utest",
     "utest_flash_xip_speed": "utest", "utest_flash_read": "utest",
+    # 新固件 case 集（ADR-020）：imu_test→imu_probe、新增 key/pmic_rw/cam/led
+    "utest_imu_probe": "utest", "utest_key": "utest", "utest_pmic_rw": "utest",
+    "utest_cam": "utest", "utest_led": "utest",
 }
 
 

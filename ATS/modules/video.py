@@ -119,7 +119,7 @@ class VideoModule(TestModule):
         # 长时间录像：用 runtime.wait 分段 sleep（cooperative cancellation，ADR-016）。
         # 板卡失去响应时提前结束等待，交 Runner 在安全点恢复；业务模块不直接执行恢复。
         from ..application import runtime_control
-        # BUG-007：走到这里说明 cam_run video start 已成功回显（r.success），控制链路事实健康；
+        # BUG-007：走到这里说明 video start 已成功回显（r.success），控制链路事实健康；
         # 清掉可能残留的 SUSPECTED 恢复标志（如录像前 FTP/网络静默被 watchdog 误置的）。
         # 安全性：只清「进入等待前」的残留标志，不影响 wait() 内部实时检测——
         # watchdog 按 1s 步长持续监测，真死机会重新置位，wait() 照样提前返回，不掩盖真恢复。
@@ -209,7 +209,7 @@ class VideoModule(TestModule):
         # 长时间录像：用 runtime.wait 分段 sleep（cooperative cancellation，ADR-016）。
         # 板卡失去响应时提前结束等待，交 Runner 在安全点恢复；业务模块不直接执行恢复。
         from ..application import runtime_control
-        # BUG-007：走到这里说明 cam_run video start 已成功回显（r.success），控制链路事实健康；
+        # BUG-007：走到这里说明 video start 已成功回显（r.success），控制链路事实健康；
         # 清掉可能残留的 SUSPECTED 恢复标志（如录像前 FTP/网络静默被 watchdog 误置的）。
         # 安全性：只清「进入等待前」的残留标志，不影响 wait() 内部实时检测——
         # watchdog 按 1s 步长持续监测，真死机会重新置位，wait() 照样提前返回，不掩盖真恢复。

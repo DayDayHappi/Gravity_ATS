@@ -2,6 +2,24 @@
 
 > 只保留未完成任务，按优先级。
 
+## 🔴 P0 — x0 固件命令前缀包络 + 工厂模式引导（待实施·Code Agent）
+
+**需求（用户 2026-12-15）**：适配新固件（`Build-MCU-094`，profile `X0_FACTORY`，board `EVB_X0`）——① 业务命令加前缀（cam `x0 media vx cmd <cmd>`、utest `x0 media vx utest_run <case>`）；② 启动前发 `x0 mode factory`（**需 ≥5 遍**）；③ 相机返回日志变化，判据需改；④ utest case 集增删。
+
+**决策**：[ADR-020](../02_design/decision_record/ADR-020-x0固件命令前缀包络与工厂引导.md)（Document Agent 定稿）。
+**任务单**：[code_task_x0命令前缀与工厂引导.md](../03_development/archive/code_task_x0命令前缀与工厂引导.md)。
+**证据**：[test_report_20261215](../04_testing/test_report_20261215_x0固件_app重构实测.md)（原始抓取 archive `serial_log_20261215_x0_firmware_factory.txt`）。
+
+**要点**：
+- 前缀作**通信层包络**（模块命令常量保持内层原文），按固件 profile 分派（**默认旧固件不加前缀、逐字不变**，与 ADR-013 同范式）；**不在 `modules/*.py` 内联**、**不写进 yaml**。
+- 工厂引导作 **prepare 动作**（非模块动作）：**循环发送 `x0 mode factory` 直至工厂态就绪**（就绪判据为真实状态串，**非回显/`[VX_CMD] rc=`**）。
+- 判据串（photo/video/rtmp）**先真机取证再改**（photo 完成串疑变为 `Capture Stop Success: total frames`）。
+- utest case 集：+`key_test`/`pmic_rw`/`cam_test`/`led_test`，`imu_test`→`imu_probe`，去 `filesystem`/`i2c_test`（ADR-012 范式不变）。
+
+**⚠ 阻塞项（TODO-CONFIRM，实施前/中需补）**：WiFi/eMMC/FTP/echo 前缀形态（不解决则 normal/stress 全链路挂）、各完成串原文、factory 就绪标志、新增 4 utest case 的判据、`[VX_CMD] rc=NOT_READY` 语义。建议**分两阶段**：阶段 1 做包络+分派+工厂引导骨架+utest case 调整（不依赖取证）；阶段 2 补齐判据与 WiFi/eMMC/FTP 前缀。
+
+---
+
 ## 🔴 P0 — 收尾去交互化：删除问题询问 + 全终止路径自动上传（待实施·Code Agent）
 
 **需求（用户 2026-12-11）**：`main.py` 收尾有阻塞式 `input()`（问「本次测试有什么问题？」，回车跳过），挡在 `upload_run()` 之前，导致上传必须人工按回车。要求**彻底删除**该询问，正常 / 异常 / 停止后**无需人工输入**即自动上传。

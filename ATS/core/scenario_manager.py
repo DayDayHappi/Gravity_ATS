@@ -21,6 +21,7 @@ from ..drivers import rtmp_commands as rtmp_commands
 from ..drivers import wifi_commands as wifi_commands
 from ..drivers import video_commands as video_commands
 from ..drivers import emmc_commands as emmc_commands
+from ..drivers import x0_envelope
 
 
 class ScenarioError(Exception):
@@ -45,6 +46,10 @@ def _action_serial_init(ctx, system_cfg):
     port = ser_cfg.get("port", "auto")
     baudrate = ser_cfg.get("baudrate", 2000000)
     fingerprint_set = getattr(ctx, "serial_fingerprint", "default")
+    # 固件命令包络选择键（ADR-020）：场景声明为主；system.firmware.profile 可全局覆盖
+    # （便于不逐场景改 yaml 切换固件线）。默认 default = 旧固件，不加前缀。
+    firmware_profile = (system_cfg.get("firmware", {}) or {}).get(
+        "profile", getattr(ctx, "firmware_profile", "default"))
 
     # 排除已识别的 PowerSwitch 串口（避免把控制器误当 EVB）
     power_port = None
@@ -88,6 +93,7 @@ def _action_serial_init(ctx, system_cfg):
         ready_timeout=ser_cfg.get("ready_timeout", 60),
         sentinel_timeout=ser_cfg.get("sentinel_timeout", 5.0),
         ready_set=fingerprint_set,
+        firmware_profile=firmware_profile,
     )
     try:
         console.open()
@@ -132,6 +138,54 @@ def _probe_evb_fingerprint(port, baud, fingerprint_set):
                                 fingerprint_set=fingerprint_set)
     except Exception:
         return False
+
+
+@prepare_action("factory_mode_enter")
+def _action_factory_enter(ctx, system_cfg):
+    """工厂模式引导（ADR-020）：循环发送 ``x0 mode factory`` 直至工厂态就绪。
+
+    新固件（profile ``X0_FACTORY``）启动前需进工厂态；用户实测**有时 1 遍起不来**
+    （一区段发了 10 遍），需「重复发送直至就绪」。就绪判据 = **真实工厂态状态串**
+    （候选 ``phase=READY``），**严禁用命令回显 / ``[VX_CMD] rc=`` 当就绪判据**
+    （红线「哨兵 ≠ 业务完成」；回显只证明命令送达，不代表工厂态就绪）。
+
+    - **仅新固件执行**：``ctx.firmware_profile`` 为 x0 系列才发；否则直接 return
+      （旧固件场景零影响）。
+    - 幂等 + 有界：达成就绪或达尝试上限即返回；上限内未命中记 WARN **继续**（不抛错，
+      避免此处误 abort 整个场景；后续命令若失败会自然暴露）。
+    - 参数可由 ``system.firmware.factory`` 覆盖（max_attempts/interval/attempt_timeout/
+      ready_re），与 ``serial.power_on_detect_*`` 同「system 环境级」范式。
+    - **就绪判据（TODO-CONFIRM B2）**：``phase=READY`` 为真机日志候选，需真机确认原文。
+    """
+    console = getattr(ctx, "console", None)
+    if console is None:
+        logger.warn("factory_mode_enter: 无 console，跳过")
+        return
+    profile = getattr(ctx, "firmware_profile", "default")
+    if not x0_envelope.is_x0_profile(profile):
+        logger.info("factory_mode_enter: 非 x0 固件，跳过工厂引导")
+        return
+
+    cfg = (system_cfg.get("firmware", {}) or {}).get("factory", {}) or {}
+    max_attempts = int(cfg.get("max_attempts", x0_envelope.FACTORY_MODE_MAX_ATTEMPTS))
+    interval = float(cfg.get("interval", x0_envelope.FACTORY_MODE_INTERVAL))
+    attempt_timeout = float(cfg.get("attempt_timeout", x0_envelope.FACTORY_MODE_ATTEMPT_TIMEOUT))
+    ready_re = cfg.get("ready_re", x0_envelope.FACTORY_MODE_READY_RE)
+
+    logger.info(f"工厂模式引导: 循环发送 {x0_envelope.FACTORY_MODE_COMMAND} "
+                f"（就绪判据 {ready_re!r}，上限 {max_attempts} 次）...")
+    for attempt in range(1, max_attempts + 1):
+        # 工厂命令不入 msh（是 x0 路由器命令），echo 哨兵可能拿不到；error_on_no_sentinel=False
+        # 让判定回退到「累积输出里是否出现就绪标志」，而非把哨兵超时当失败。
+        r = console.exec_sync(x0_envelope.FACTORY_MODE_COMMAND, expect=ready_re,
+                              timeout=attempt_timeout, error_on_no_sentinel=False)
+        if r.success:
+            logger.info(f"工厂态已就绪（第 {attempt} 次尝试命中）")
+            return
+        logger.info(f"  第 {attempt}/{max_attempts} 次未命中就绪标志，{interval:g}s 后重试...")
+        time.sleep(interval)
+    logger.warn(f"工厂模式引导: {max_attempts} 次尝试后仍未命中就绪标志（就绪原文待真机"
+                f"确认，TODO-CONFIRM B2），继续执行；后续命令若失败将自然暴露")
 
 
 @prepare_action("power_switch_init")
@@ -661,6 +715,7 @@ class ScenarioManager:
         ctx.no_interactive_wifi = no_interactive_wifi
         ctx.preview_enabled = bool(self.preview_cfg.get("enabled", False))
         ctx.serial_fingerprint = scenario.serial_fingerprint   # ADR-013
+        ctx.firmware_profile = scenario.firmware_profile        # ADR-020（命令包络选择键）
         ctx.health_monitor = scenario.health_monitor            # ADR-016（策略透传给 action）
         ctx.recovery = scenario.recovery                        # ADR-016
         ctx.scenario_name = scenario.name
@@ -725,6 +780,7 @@ class ScenarioManager:
             cleanup=list(sc.get("cleanup", [])),
             loop=loop,
             serial_fingerprint=sc.get("serial_fingerprint", "default"),
+            firmware_profile=sc.get("firmware_profile", "default"),   # ADR-020
             health_monitor=dict(sc.get("health_monitor") or {}),   # ADR-016
             recovery=dict(sc.get("recovery") or {}),               # ADR-016
         )

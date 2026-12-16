@@ -2,6 +2,10 @@
 
 ## Current Version
 
+分支 `apoll_vx100_utest`（x0/app 重构固件适配线）。**新固件（`Build-MCU-094-R165-AL22`，profile `X0_FACTORY`，board `EVB_X0`）适配已定稿、待 Code Agent 实施**：命令前缀包络（cam `x0 media vx cmd <cmd>` / utest `x0 media vx utest_run <case>`）+ 工厂模式引导（`x0 mode factory` 重复发送 ≥5 次）+ 判据按真机证据更新。见 [ADR-020](../02_design/decision_record/ADR-020-x0固件命令前缀包络与工厂引导.md)、[任务单](../03_development/archive/code_task_x0命令前缀与工厂引导.md)、[test_report_20261215](../04_testing/test_report_20261215_x0固件_app重构实测.md)。**阻塞项（TODO-CONFIRM）**：WiFi/eMMC/FTP 前缀形态、photo/video/rtmp 完成串、factory 就绪标志、新 utest case 判据均无真机样本。
+
+> 以下为自 `new_arch` 继承的历史状态（旧固件链路），仍适用。
+
 分支 `new_arch`，Scenario 层重构完成（4 个提交）+ 20260824 改动（normal 移除重复 ftp task、修复 no-interactive-wifi 断链、WiFi 职责重划 ADR-008）+ 20260825/26 改动（ADR-010 PreviewManager、photo/video 判据修复、新增 stress_traverse_photo_mode 场景）+ 20260827 改动（video 启动判据加 f_index 兜底 + 失败清理、录像前暂时取消 cam_set），**均尚未真机验证**。
 
 20260828 改动（commit `177976c`）：`stress_traverse_photo_mode` 参数调为冒烟值（loop 200 / photo repeat 1 / video 20s / rtmp 20s）+ WiFi 默认值改 `ftp_test_2_4G`；场景注释与参数脱钩已完成（commit `199ad95`，纯注释）。

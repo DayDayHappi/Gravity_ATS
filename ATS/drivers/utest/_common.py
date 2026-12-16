@@ -46,15 +46,28 @@ UTEST_RESULT_ANY_RE = (
 # 每个 testcase 独立脚本超时（秒）= 固件 run timeout + 脚本余量（ADR-012 表）。
 # 固件 run timeout 来自实测 ``utest_list`` 的 ``[run timeout]:N``，此处不重复其值，
 # 只维护脚本侧最终等待值；scenario 的 override.timeout 可单项覆盖。
+#
+# ⚠ 新固件（``BUILD-MCU-094``，ADR-020）：case 集已变更——新增 ``imu_probe``/``key_test``/
+# ``pmic_rw``/``cam_test``/``led_test``，移除 ``filesystem``/``i2c_test``。下表**保留**旧
+# case 映射（死键无害，便于回退），并把新 case 按「无样本 → 保守默认」补入：
+#   - ``imu_probe``：暂沿用旧 ``imu_test`` 的 1s 组→10s（TODO-CONFIRM B6）。
+#   - 新增 4 case（``key_test``/``pmic_rw``/``cam_test``/``led_test``）：无固件 run timeout
+#     样本，按 10s 组保守给 20s（TODO-CONFIRM B4，真机取证后校准）。
 UTEST_TESTCASES: Mapping[str, float] = MappingProxyType({
     # 固件 run timeout 1s 组 → 脚本 10s
     "efuse_test": 10.0,
     "filesystem": 10.0,
     "imu_test": 10.0,
+    "imu_probe": 10.0,        # TODO-CONFIRM B6：沿用旧 imu_test 超时，待真机核对
     "pvt_test": 10.0,
     # 固件 run timeout 10s 组 → 脚本 20s
     "i2c_test": 20.0,
     "flash_read": 20.0,
+    # 新增 4 case：无固件 run timeout 样本 → 保守给 20s（TODO-CONFIRM B4）
+    "key_test": 20.0,
+    "pmic_rw": 20.0,
+    "cam_test": 20.0,
+    "led_test": 20.0,
     # qspi_test 本期不恢复进 scenario（D6），映射保留以备未来恢复。
     # 注意：qspi_test 的 "1 lane fail!" 是合法中间态（先单线探测失败再升多线），
     # 未来恢复时严禁按 fail 关键字判失败，必须显式传 result 行白名单 expect。

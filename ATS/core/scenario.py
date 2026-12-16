@@ -49,6 +49,7 @@ class Scenario:
     cleanup: list = field(default_factory=list)
     loop: LoopConfig = field(default_factory=LoopConfig)
     serial_fingerprint: str = "default"   # 串口探测/就绪指纹集选择键（ADR-013）
+    firmware_profile: str = "default"     # 固件命令包络选择键（ADR-020，默认旧固件不加前缀）
     health_monitor: dict = field(default_factory=dict)   # 板卡健康监测策略（ADR-016）
     recovery: dict = field(default_factory=dict)          # 恢复策略（ADR-016）
 

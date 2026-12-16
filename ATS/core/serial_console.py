@@ -30,6 +30,7 @@ except ImportError:  # pragma: no cover
 
 from . import ansi
 from . import logger
+from ..drivers import x0_envelope
 from .result import Response, Timer
 
 # EVB 指纹：启动日志或 msh 提示符，用于自动探测识别 EVB 串口
@@ -100,7 +101,8 @@ class SerialConsole:
     """
 
     def __init__(self, port, baudrate=2000000, timeout=2.0,
-                 ready_timeout=60, sentinel_timeout=5.0, ready_set="default"):
+                 ready_timeout=60, sentinel_timeout=5.0, ready_set="default",
+                 firmware_profile="default"):
         if serial is None:
             raise SerialError("缺少 pyserial 依赖，请先 pip install pyserial")
         self.port = port
@@ -109,6 +111,9 @@ class SerialConsole:
         self.ready_timeout = ready_timeout
         self.sentinel_timeout = sentinel_timeout
         self._ready_re = _READY_RE_SETS.get(ready_set, _READY_RE_SETS["default"])
+        # 固件 profile（ADR-020）：选择是否对**下行命令**加 x0 包络。默认 default
+        # （旧固件）= 不加任何前缀，旧链路逐字不变；通信层发送前按 profile 拼接。
+        self.firmware_profile = firmware_profile
 
         self._ser = None
         self._reader_thread = None
@@ -312,6 +317,9 @@ class SerialConsole:
         """
         if self._ser is None:
             raise SerialError("串口未打开")
+        # 按固件 profile 加 x0 包络（ADR-020）：默认 profile 原样返回（逐字不变）；
+        # 日志与实际上线字节都记录**包络后**的命令，便于真机核对 TX 原文。
+        text = x0_envelope.apply_envelope(text, self.firmware_profile)
         # 先记 TX 日志（开始发送时刻），再分片写入。若放在分片循环之后，TX 时间戳
         # 会记成"最后一片写完"的时刻，晚于板子回显（RX）的实时时间戳，导致
         # serial.log 里同一命令的 TX 反而晚于 RX，造成"先收后发"的假象。
@@ -406,6 +414,8 @@ class SerialConsole:
         # 该 msh 不支持 `;` 分隔命令，改用换行分隔：先发 cmd，再发 echo "TOKEN"
         # echo 必须带引号（固件 echo "string" 用法）。
         # 用 _write_safe 分片写入（命令+哨兵可能达几十字节，避免板子串口接收缓冲溢出）
+        # 包络在 _write_safe 内按 firmware_profile 施加；回显行匹配用包络后的命令。
+        final_cmd = x0_envelope.apply_envelope(cmd, self.firmware_profile)
         try:
             self._write_safe(f'{cmd}\necho "{sentinel}"\n')
         except SerialError as e:
@@ -415,7 +425,7 @@ class SerialConsole:
         elapsed = timer.elapsed_ms()
 
         # 响应 = 哨兵前的新输出，去掉回显的命令本身和哨兵行
-        resp_raw = self._extract_response(new, cmd, sentinel)
+        resp_raw = self._extract_response(new, final_cmd, sentinel)
         resp_clean = ansi.strip(resp_raw)
 
         res = Response(raw=resp_raw, clean=resp_clean, elapsed_ms=elapsed)

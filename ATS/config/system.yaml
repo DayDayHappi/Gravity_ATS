@@ -13,6 +13,16 @@ serial:
   power_on_detect_timeout: 30     # 冷启动：PowerSwitch 上电后等待 EVB UART 枚举的总超时（秒）
   power_on_detect_interval: 0.5   # 冷启动：UART 枚举轮询间隔（秒）
 
+# firmware:                  # 固件命令包络（ADR-020），环境级固件线开关（默认关=旧固件）
+#   profile: "default"       # 默认 default=旧固件（不加任何前缀，逐字不变）；"x0"=新固件
+#                            # （X0_FACTORY，加 `x0 media vx ...` 包络）。场景的
+#                            # serial 段/firmware_profile 优先，此处可全局覆盖整个固件线。
+#   factory:                 # 工厂模式引导参数（仅 x0 profile 生效，engine 1.2.x）
+#     max_attempts: 5        # 循环发 `x0 mode factory` 的上限（用户实测有时 1 遍起不来）
+#     interval: 3.0          # 相邻尝试间隔（秒）
+#     attempt_timeout: 8.0   # 单次等待就绪窗口（秒）
+#     ready_re: "phase=READY"  # 工厂态就绪判据（TODO-CONFIRM，必须真实状态串，非回显）
+
 power_switch:              # 上下电控制模块（ADR-015），环境级硬件
   enabled: true           # 默认关；false 时不探测、不 open 串口，零影响
   port: "auto"             # auto=自动探测；生产机推荐 /dev/serial/by-id/<controller-id>

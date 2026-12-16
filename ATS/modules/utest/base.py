@@ -11,9 +11,9 @@ D1 叠加判据语义（实施以此为准）：
 3. **无 result 行** → FAIL（兜底，同原单模块行为）。
 
 哨兵只定界，result 行 + 业务串才是业务判据（红线「哨兵 ≠ 业务完成」）。
-``utest_run`` 是同步阻塞命令，用 ``exec_sync`` + 显式传 result 行 expect，
-避开 serial_console 默认 ``_ERROR_RE`` 兜底（``qspi_test`` 的 ``1 lane fail!``、
-``filesystem`` 的 ``not a mountpoint!`` 均为合法中间态，绝不判失败）。
+``UTEST_RUN_COMMAND`` 是同步阻塞命令，用 ``exec_sync`` + 显式传 result 行 expect，
+避开 serial_console 默认 ``_ERROR_RE`` 兜底（部分 testcase 的业务输出含 ``fail``/``error``
+子串但是合法中间态，绝不判失败）。
 """
 import re
 
@@ -44,7 +44,7 @@ class UtestCaseModule(TestModule):
         logger.step(f"  {self.name}: {testcase}")
 
         # 显式传 result 行 expect：避开 serial_console 默认 _ERROR_RE 兜底，
-        # 防止 qspi 的 "1 lane fail!"、filesystem 的 "not a mountpoint!" 被误判。
+        # 防止业务输出中的 fail/error 子串（合法中间态）被误判。
         r = console.exec_sync(cmd, expect=commands.UTEST_RESULT_RE, timeout=timeout)
 
         # D1 步骤 1：result 行优先。统一对 r.clean 重判（哨兵成功与否不影响 status

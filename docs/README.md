@@ -31,6 +31,11 @@
 1. [04_testing/test_report_20261105_压测耗时分析.md](04_testing/test_report_20261105_压测耗时分析.md) — stress 19.7h 耗时拆解与优化项
 2. 对应模块源码（`modules/photo.py`、`drivers/ftp_client.py`）
 
+### 固件能力实测（x0 / app 重构固件适配）
+
+1. [04_testing/test_report_20261215_x0固件_app重构实测.md](04_testing/test_report_20261215_x0固件_app重构实测.md) — 新固件（`Build-MCU-094`，`X0_FACTORY`）命令前缀（cam `x0 media vx cmd <cmd>` / utest `x0 media vx utest_run <case>`）、工厂引导（`x0 mode factory` 需 ≥5 遍）、photo 完成串疑变、utest case 集增删（§七 TODO-CONFIRM）
+2. 相关决策：[ADR-020](02_design/decision_record/ADR-020-x0固件命令前缀包络与工厂引导.md)、[任务单](03_development/archive/code_task_x0命令前缀与工厂引导.md)、[known_issue](05_handoff/known_issue.md)、[next_step](05_handoff/next_step.md)
+
 ### 固件能力实测（photo 拍照矩阵）
 
 1. [04_testing/test_report_20261120_photo_mode_size全枚举.md](04_testing/test_report_20261120_photo_mode_size全枚举.md) — `cam_set photo <mode> size <size>` 42 组合实测（15 可拍 / 12 被拒 / 10 open 失败 / 5 fcov 有毒）；`8m/w8m` 危险、`fcov` 须排除
