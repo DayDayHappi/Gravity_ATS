@@ -2,21 +2,42 @@
 
 > 只保留未完成任务，按优先级。
 
-## 🔴 P0 — x0 固件命令前缀包络 + 工厂模式引导（待实施·Code Agent）
+## 🔴🔴 P0 — x0 引导顺序与就绪语义（**鸡生蛋**，ADR-022，待实施·Code Agent）
 
-**需求（用户 2026-12-15）**：适配新固件（`Build-MCU-094`，profile `X0_FACTORY`，board `EVB_X0`）——① 业务命令加前缀（cam `x0 media vx cmd <cmd>`、utest `x0 media vx utest_run <case>`）；② 启动前发 `x0 mode factory`（**需 ≥5 遍**）；③ 相机返回日志变化，判据需改；④ utest case 集增删。
+**真机暴露（2026-12-16）**：x0 **只有 FACTORY 态有 `msh />`**，NORMAL 态只刷遥测（`msh` 0 次）→ `serial_init` 的 `wait_for_ready`（等 `msh />`）在 NORMAL 态**永等不到** → 60s 超时 → `raise` → **`factory_mode_enter`（送板进 FACTORY 者）永远到不了**。`x0_cam` 因此跑不起来，ADR-021 哨兵真机路径也**受阻未执行**。
 
-**决策**：[ADR-020](../02_design/decision_record/ADR-020-x0固件命令前缀包络与工厂引导.md)（Document Agent 定稿）。
-**任务单**：[code_task_x0命令前缀与工厂引导.md](../03_development/archive/code_task_x0命令前缀与工厂引导.md)。
-**证据**：[test_report_20261215](../04_testing/test_report_20261215_x0固件_app重构实测.md)（原始抓取 archive `serial_log_20261215_x0_firmware_factory.txt`）。
+**决策**：[ADR-022](../02_design/decision_record/ADR-022-x0固件引导顺序与就绪语义.md)（Accepted）。**任务单**：[code_task_x0引导顺序与就绪语义.md](../03_development/archive/code_task_x0引导顺序与就绪语义.md)。
+**要点**：就绪语义/顺序**按 profile 分派**——x0 的 `serial_init` **只证存活（NORMAL 遥测信号 `[X0D] type=`）、不证 shell**（板真死仍 fail-closed）；`factory_mode_enter` **跨 reboot** 等 `current=FACTORY`+`phase=READY` + 容忍 `[VXOTA] BUSY`；`detect_port` 加 x0 指纹集（同根因）。旧固件**逐字不变**。
+**待真机取证**：x0 存活正则 / x0 探测指纹 / NORMAL 态自检可回显 / reboot 窗口时长。
 
-**要点**：
-- 前缀作**通信层包络**（模块命令常量保持内层原文），按固件 profile 分派（**默认旧固件不加前缀、逐字不变**，与 ADR-013 同范式）；**不在 `modules/*.py` 内联**、**不写进 yaml**。
-- 工厂引导作 **prepare 动作**（非模块动作）：**循环发送 `x0 mode factory` 直至工厂态就绪**（就绪判据为真实状态串，**非回显/`[VX_CMD] rc=`**）。
-- 判据串（photo/video/rtmp）**先真机取证再改**（photo 完成串疑变为 `Capture Stop Success: total frames`）。
-- utest case 集：+`key_test`/`pmic_rw`/`cam_test`/`led_test`，`imu_test`→`imu_probe`，去 `filesystem`/`i2c_test`（ADR-012 范式不变）。
+---
 
-**⚠ 阻塞项（TODO-CONFIRM，实施前/中需补）**：WiFi/eMMC/FTP/echo 前缀形态（不解决则 normal/stress 全链路挂）、各完成串原文、factory 就绪标志、新增 4 utest case 的判据、`[VX_CMD] rc=NOT_READY` 语义。建议**分两阶段**：阶段 1 做包络+分派+工厂引导骨架+utest case 调整（不依赖取证）；阶段 2 补齐判据与 WiFi/eMMC/FTP 前缀。
+## 🔴 P0 — x0 固件命令前缀包络 + 工厂模式引导（阶段 1 已实施·待真机续跑 + 待修）
+
+**需求**：适配新固件（`Build-MCU-094`，profile `X0_FACTORY`，`EVB_X0`）。**决策** [ADR-020](../02_design/decision_record/ADR-020-x0固件命令前缀包络与工厂引导.md)。**证据** [test_report_20261215](../04_testing/test_report_20261215_x0固件_app重构实测.md)（含 §十真机取证回填）。**指引** [test_guide_20261215](../04_testing/test_guide_20261215_x0真机验证.md)。
+
+**阶段 1 已实施**（Code Agent，devlog `20261215_2107`）：`drivers/x0_envelope.py`（包络唯一来源）+ `SerialConsole.firmware_profile` + `scenario.firmware_profile` 分派键 + `factory_mode_enter` prepare 动作 + utest case 集 8→10；离线 147 tests OK。**ADR-021 方案 A 也已实施**（devlog `20261216_1602`，164 tests OK；真机受阻于上述鸡生蛋，未执行）。
+
+**✅ 真机已确认（2026-12-16）**：
+- **范围收窄**：本固件**无 WiFi / 无 eMMC / 无 FTP / 无推流（RTMP）**，具备 `echo` + 拍照 + 录像 + utest → **不测 WiFi/FTP/eMMC/推流**。
+- **photo/video 完成串 = 旧值不变**（`Capture completed successfully.` / `Video recording completed successfully.`），**无存盘路径打印** → `*_EXPECT` 基本无需改。
+- **utest `x0 media vx utest_run <case>` 实测跑通**，result 行正则复用旧值。
+- **工厂就绪判据 = `current=FACTORY` + `phase=READY`**；**首次进入触发整板 reboot**（`reboot=1`），重启窗口内回 `[VXOTA] op=BUSY rc=-101`（中间态）。
+- **`--terminal` 自动探测失效**（脚本侧），`--port COMx` 可绕过。
+- **🔴🔴 x0 固件不识别 `echo`（含带引号，5/5）** → `exec_sync` 哨兵机制不可用 → 已拍板方案 A（ADR-021）。
+
+**待修/待确认（按优先级）**：
+1. 🔴🔴 **【架构级·鸡生蛋，先做】** **x0 NORMAL 态无 shell → `serial_init` 卡死**。决策 [ADR-022](../02_design/decision_record/ADR-022-x0固件引导顺序与就绪语义.md)（Accepted）；任务单 [code_task_x0引导顺序与就绪语义.md](../03_development/archive/code_task_x0引导顺序与就绪语义.md)。**这是当前总阻塞**（ADR-021 哨兵真机路径也被它挡住）。
+2. 🔴🔴 **【架构级，已拍板方案 A·已实施待真机】** **x0 不识别 `echo` → `exec_sync` 哨兵不可用**。决策 [ADR-021](../02_design/decision_record/ADR-021-x0固件exec_sync哨兵定界失效与替代方案.md)（Accepted）；任务单 [code_task_x0_exec_sync哨兵方案A.md](../03_development/archive/code_task_x0_exec_sync哨兵方案A.md)（含 `x0_cam.yaml`）。已实施（devlog `20261216_1602`，164 tests OK），**真机待（需先解鸡生蛋）**。
+3. 🔴 `imu_commands.TESTCASE` `imu_test`→`imu_probe`（用户已确认；**确定性缺陷**）。
+4. 🔴 `detect_port`/`_probe_port_baud` 适配新固件（**并入 ADR-022 D5**：NORMAL 态无 `msh />` → 加 x0 指纹集）。
+5. 🟡 `factory_mode_enter` 就绪正则收紧含 `current=FACTORY` + 等待窗口覆盖 reboot + 容忍 `[VXOTA] BUSY`（**并入 ADR-022 D4**）。
+6. 🟡 `serial_init` 把解析出的 profile 回写 `ctx.firmware_profile`（包络与引导同源）。
+7. ⏳ **回填 B5 utest `BUSINESS_RES`**（§10.6 业务串已取，`imu_probe`/`key`/`pmic_rw`/`cam`/`led` 落地）。
+8. ⏳ **`x0_cam.yaml`**（已在 ADR-021 任务单交付；真机需先解 ADR-022）。
+
+**✅ 真机已取（B5，§10.6）**：9 个 utest case 的**业务串 + 耗时**已全取（`imu_probe`/`pvt_test`/`pmic_rw`/`efuse_test`/`cam_test`/`pvt_auto_test`/`flash_xip_speed`/`led_test`/`flash_read`；全部 PASSED，慢者为 `cam_test`≈7.1s / `led_test`≈6.0s / `pvt_auto_test`≈4.0s，现超时值均够）→ 可回填 `BUSINESS_RES`。
+**仍未决**：**utest 总数 16 完整清单**（`utest_list` 不可枚举，§10.5）；**ADR-022 待真机取证项**（x0 存活正则 / 探测指纹 / NORMAL 自检 / reboot 窗口）。
 
 ---
 

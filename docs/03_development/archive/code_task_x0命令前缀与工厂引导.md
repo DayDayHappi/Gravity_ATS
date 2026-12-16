@@ -1,5 +1,14 @@
 # Code Agent 任务单：x0 固件命令前缀包络 + 工厂模式引导（app 重构适配）
 
+> **⚠ 范围更正（用户 2026-12-16，覆盖本任务单下文相关行）**：本固件**无 FTP、无推流（RTMP）功能**，具备 **`echo` + 拍照 + 录像**。
+> - §1.5「支持推流命令」**作废**；§2 表中「推流启/停/码率」三条 **作废**（本固件无 `cam_run live`）。
+> - §2 表「WiFi/eMMC/FTP/echo」**收窄为仅 `echo`**（B1 只需探 `echo` 前缀）。
+> - §4「rtmp 起/停/heartbeat」判据取证 **作废**。
+> - §6 B1 **收窄为仅 `echo`**；B3 **不含 rtmp**。
+> - §9 真机验收「rtmp」项 **作废**；应改为新建「无 FTP/无推流」x0 专用场景（photo/video `ftp_download:false`，prepare 仅 `serial_init + factory_mode_enter + preclean`）。
+> - §7 阶段 2 删除「rtmp 判据」「WiFi/eMMC/FTP 前缀」，改「`echo` 前缀 + 无网络 x0 场景」。
+> 下文按历史原文保留；实施以本更正经 [test_guide_20261215](../../04_testing/test_guide_20261215_x0真机验证.md) 为准。
+
 > 由 Document Agent 出具，交 Code Agent 执行。
 > **状态：部分就绪，待用户/真机补证据后分阶段实施**（需求来源：用户 2026-12-15）。
 > 作用分支：`apoll_vx100_utest`。

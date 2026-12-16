@@ -192,10 +192,18 @@ def run_from_args(args, config):
     """从 CLI 参数 + 配置解析串口参数，运行终端。
 
     复用配置的自动探测逻辑（port=auto 时调 detect_port）。
+    探测指纹集按固件 profile 分派（ADR-022 D5）：x0 固件 NORMAL 态无 `msh />`，
+    必须用 x0 指纹集（认 `[X0D] type=`/`[CPU_PROFILE]`），否则自动探测无物可命。
     """
+    from ..drivers import x0_envelope as _xe
+
     ser_cfg = config.get("serial", {}) if config else {}
     port = args.port or ser_cfg.get("port", "auto")
     baudrate = args.baudrate or ser_cfg.get("baudrate", 2000000)
+    # 探测指纹集：x0 profile → "x0" 集；否则 default（旧固件）。
+    firmware_profile = (config.get("firmware", {}) or {}).get("profile", "default") \
+        if config else "default"
+    fingerprint_set = "x0" if _xe.is_x0_profile(firmware_profile) else "default"
 
     if port in ("auto", "", None):
         logger.info("自动探测 EVB 串口...")
@@ -205,6 +213,7 @@ def run_from_args(args, config):
                 baud_candidates=ser_cfg.get("baudrate_candidates"),
                 interactive=True,
                 detect_timeout=ser_cfg.get("detect_timeout", 2.0),
+                fingerprint_set=fingerprint_set,
             )
         except SerialError as e:
             print(f"[错误] {e}", file=sys.stderr)

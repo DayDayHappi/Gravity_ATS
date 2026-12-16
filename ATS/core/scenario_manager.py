@@ -7,6 +7,7 @@ prepare/cleanup 动作是「框架级环境准备」的薄封装（串口初始�
 动作签名统一为 ``fn(ctx, system_cfg)``，通过 ctx 传递 console / 状态，动作幂等；
 未注册的动作名仅告警跳过，保证 scenario 写法健壮。
 """
+import re
 import time
 
 from . import logger
@@ -45,11 +46,18 @@ def _action_serial_init(ctx, system_cfg):
     ser_cfg = system_cfg.get("serial", {})
     port = ser_cfg.get("port", "auto")
     baudrate = ser_cfg.get("baudrate", 2000000)
-    fingerprint_set = getattr(ctx, "serial_fingerprint", "default")
     # 固件命令包络选择键（ADR-020）：场景声明为主；system.firmware.profile 可全局覆盖
     # （便于不逐场景改 yaml 切换固件线）。默认 default = 旧固件，不加前缀。
     firmware_profile = (system_cfg.get("firmware", {}) or {}).get(
         "profile", getattr(ctx, "firmware_profile", "default"))
+    # 探测指纹集 / 就绪信号选择键：
+    # - default（旧固件）：按 serial_fingerprint（ADR-013），逐字不变。
+    # - x0（新固件，ADR-022 D1/D5）：**探测指纹与就绪信号都取 x0 集**——NORMAL 态无 `msh />`，
+    #   探测/就绪都要认 NORMAL 态遥测信号；由 firmware_profile 统一决定，避免逐场景声明漂移。
+    if x0_envelope.is_x0_profile(firmware_profile):
+        fingerprint_set = "x0"
+    else:
+        fingerprint_set = getattr(ctx, "serial_fingerprint", "default")
 
     # 排除已识别的 PowerSwitch 串口（避免把控制器误当 EVB）
     power_port = None
@@ -100,8 +108,16 @@ def _action_serial_init(ctx, system_cfg):
     except SerialError as e:
         raise ScenarioError(str(e))
 
+    # 就绪判定按 profile 分派（ADR-022 D1/D2）：
+    # - default（旧固件）：等 `msh />`，失败即 raise（**逐字不变**）。
+    # - x0（新固件）：就绪 = 板存活信号（`[X0D] type=`/`[CPU_PROFILE]`，NORMAL 态无 shell）；
+    #   命中即继续（**不要求 shell**，shell 由 factory_mode_enter 建立）；连存活信号都没有
+    #   （板真死）→ 仍 raise（fail-closed，不静默放行）。
+    # wait_for_ready 用的 `_ready_re` 已由 `ready_set=fingerprint_set` 决定（x0 时为 x0 集）。
     if not console.wait_for_ready():
         console.close()
+        if x0_envelope.is_x0_profile(firmware_profile):
+            raise ScenarioError("x0 板未响应（等存活信号超时，板可能已死/接线异常）")
         raise ScenarioError("EVB 未就绪（等待 msh 超时）")
     if not console.health_check():
         console.close()
@@ -140,28 +156,62 @@ def _probe_evb_fingerprint(port, baud, fingerprint_set):
         return False
 
 
+# FACTORY 态才出现的 shell 提示符（ADR-022 §证据：NORMAL 态 0 个 msh，FACTORY READY 后出现）。
+_MSH_SHELL_RE = r"msh\s+/[^>]*>|msh\s*/>"
+
+
+def _confirm_shell_established(console, timeout: float) -> bool:
+    """best-effort 确认 shell（`msh />`）已建立（ADR-022 D4）。
+
+    用 ``wait_for_ready_since`` 的一个独立游标：从当前游标起，在 ``timeout`` 内等待
+    ``msh />``。**不复用 console 的 `_ready_re`**（x0 下那是存活正则、非 msh），
+    故临时把 console 的就绪正则换成 shell 正则来复用其等待逻辑，结束后还原。
+    """
+    if console is None:
+        return False
+    orig = getattr(console, "_ready_re", None)
+    try:
+        console._ready_re = re.compile(_MSH_SHELL_RE)
+        cursor = console.snapshot_rx_cursor()
+        return bool(console.wait_for_ready_since(cursor, timeout=timeout))
+    except Exception:
+        return False
+    finally:
+        if orig is not None:
+            console._ready_re = orig
+
+
 @prepare_action("factory_mode_enter")
 def _action_factory_enter(ctx, system_cfg):
-    """工厂模式引导（ADR-020）：循环发送 ``x0 mode factory`` 直至工厂态就绪。
+    """工厂模式引导（ADR-020 + ADR-022 D4）：**快速连发** ``x0 mode factory`` 直至工厂态就绪。
 
-    新固件（profile ``X0_FACTORY``）启动前需进工厂态；用户实测**有时 1 遍起不来**
-    （一区段发了 10 遍），需「重复发送直至就绪」。就绪判据 = **真实工厂态状态串**
-    （候选 ``phase=READY``），**严禁用命令回显 / ``[VX_CMD] rc=`` 当就绪判据**
-    （红线「哨兵 ≠ 业务完成」；回显只证明命令送达，不代表工厂态就绪）。
+    新固件（profile ``X0_FACTORY``）启动前需进工厂态。真机机制（2026-12-16 校正）：
+    **进 FACTORY 需「抢重启后的 SELECT_WINDOW（~3s）」**——首次 `x0 mode factory` 触发整板
+    reboot，重启后开 `window_ms=3000` 的 SELECT_WINDOW；**必须在该窗口内再发一次**命令才进
+    FACTORY（错过窗口 → 回 NORMAL；下次发送又触发一次 reboot）。故**每秒连发**而非阻塞长等：
+    阻塞 15s 会让两次发送间隔 ~18s，永远错过 3s 窗口（真机 5/5 失败）。
 
-    - **仅新固件执行**：``ctx.firmware_profile`` 为 x0 系列才发；否则直接 return
-      （旧固件场景零影响）。
+    就绪判据 = **真实工厂态状态串** ``current=FACTORY ... phase=READY``（ADR-022 D4 收紧：
+    联带 ``current=FACTORY``，因 ``phase=READY`` 亦现于它种 reason），**严禁用命令回显 /
+    ``[VX_CMD] rc=`` 当就绪判据**（红线「哨兵 ≠ 业务完成」）。
+
+    - **仅新固件执行**：``firmware_profile`` 为 x0 系列才发；否则直接 return（旧固件零影响）。
+    - 每次发送后短等（``attempt_timeout``，默认 1s），在**自循环起点起的累积输出**里找就绪行
+      （READY 行可能落在两次发送之间，故用累积而非单次增量）。
+    - 重启窗口内回 ``[VXOTA] op=BUSY rc=-101``（中间态，不命中就绪 → 自然重试）。
+    - **就绪后 best-effort 确认 `msh />`**（shell 由 FACTORY 态建立，ADR-022 §证据）。
     - 幂等 + 有界：达成就绪或达尝试上限即返回；上限内未命中记 WARN **继续**（不抛错，
       避免此处误 abort 整个场景；后续命令若失败会自然暴露）。
     - 参数可由 ``system.firmware.factory`` 覆盖（max_attempts/interval/attempt_timeout/
       ready_re），与 ``serial.power_on_detect_*`` 同「system 环境级」范式。
-    - **就绪判据（TODO-CONFIRM B2）**：``phase=READY`` 为真机日志候选，需真机确认原文。
     """
     console = getattr(ctx, "console", None)
     if console is None:
         logger.warn("factory_mode_enter: 无 console，跳过")
         return
-    profile = getattr(ctx, "firmware_profile", "default")
+    # profile 来源与 serial_init 一致（system.firmware.profile 可全局覆盖场景声明）。
+    profile = (system_cfg.get("firmware", {}) or {}).get(
+        "profile", getattr(ctx, "firmware_profile", "default"))
     if not x0_envelope.is_x0_profile(profile):
         logger.info("factory_mode_enter: 非 x0 固件，跳过工厂引导")
         return
@@ -171,21 +221,38 @@ def _action_factory_enter(ctx, system_cfg):
     interval = float(cfg.get("interval", x0_envelope.FACTORY_MODE_INTERVAL))
     attempt_timeout = float(cfg.get("attempt_timeout", x0_envelope.FACTORY_MODE_ATTEMPT_TIMEOUT))
     ready_re = cfg.get("ready_re", x0_envelope.FACTORY_MODE_READY_RE)
+    shell_timeout = float(cfg.get("shell_confirm_timeout",
+                                  x0_envelope.FACTORY_MODE_SHELL_CONFIRM_TIMEOUT))
+    ready_pat = re.compile(ready_re)
 
-    logger.info(f"工厂模式引导: 循环发送 {x0_envelope.FACTORY_MODE_COMMAND} "
-                f"（就绪判据 {ready_re!r}，上限 {max_attempts} 次）...")
+    logger.info(f"工厂模式引导: 快速连发 {x0_envelope.FACTORY_MODE_COMMAND} "
+                f"（就绪判据 {ready_re!r}，节拍 {interval:g}s，上限 {max_attempts} 次；"
+                f"进 FACTORY 需抢重启后 ~3s SELECT_WINDOW）...")
+    # 循环起点游标：就绪行可能在两次发送之间出现，故按「自旁路起点起的累积输出」判就绪。
+    start_seq = console.snapshot_rx_cursor()
     for attempt in range(1, max_attempts + 1):
-        # 工厂命令不入 msh（是 x0 路由器命令），echo 哨兵可能拿不到；error_on_no_sentinel=False
-        # 让判定回退到「累积输出里是否出现就绪标志」，而非把哨兵超时当失败。
-        r = console.exec_sync(x0_envelope.FACTORY_MODE_COMMAND, expect=ready_re,
-                              timeout=attempt_timeout, error_on_no_sentinel=False)
-        if r.success:
-            logger.info(f"工厂态已就绪（第 {attempt} 次尝试命中）")
+        # 发命令（快速返回）：timeout=attempt_timeout（默认 1s）短等；工厂命令是 x0 路由器
+        # 命令、x0 profile 下 exec_sync 用固件回显行哨兵。error_on_no_sentinel=False 让判定
+        # 回退到「累积输出是否出现就绪标志」，而非把短超时当失败。
+        console.exec_sync(x0_envelope.FACTORY_MODE_COMMAND, timeout=attempt_timeout,
+                          error_on_no_sentinel=False)
+        # 在「自循环起点起的累积输出」里找就绪行（覆盖落在两次发送之间的 READY）。
+        new = console._buffer_text_since(start_seq)   # noqa: SLF001（框架内部游标接口）
+        m = ready_pat.search(new)
+        if m:
+            logger.info(f"工厂态已就绪（第 {attempt} 次发送后命中）：{m.group(0)[:80]!r}")
+            # 就绪后 best-effort 确认 shell（`msh />`）已建立（后续业务命令可发）。
+            # 注意：x0 的 `_ready_re` 是存活正则（非 msh），故直接扫缓冲找 `msh />`——
+            # shell 是 FACTORY 态才有的（ADR-022 §证据），它的出现 = 「可发业务命令」。
+            if _confirm_shell_established(console, shell_timeout):
+                logger.info("工厂态 shell（msh />）已建立")
+            else:
+                logger.warn("工厂态就绪但未在窗口内确认到 msh />（best-effort，继续）")
             return
-        logger.info(f"  第 {attempt}/{max_attempts} 次未命中就绪标志，{interval:g}s 后重试...")
-        time.sleep(interval)
-    logger.warn(f"工厂模式引导: {max_attempts} 次尝试后仍未命中就绪标志（就绪原文待真机"
-                f"确认，TODO-CONFIRM B2），继续执行；后续命令若失败将自然暴露")
+        if attempt < max_attempts:
+            time.sleep(interval)
+    logger.warn(f"工厂模式引导: {max_attempts} 次连发后仍未命中就绪标志（就绪判据 "
+                f"{ready_re!r}），继续执行；后续命令若失败将自然暴露")
 
 
 @prepare_action("power_switch_init")

@@ -52,10 +52,17 @@ _READY_RE = re.compile(r"FW\s+start\s+ok|msh\s+/[^>]*>|msh\s*/>")
 _FINGERPRINT_SETS = {
     "default": _EVB_FINGERPRINTS,
     "utest": _EVB_FINGERPRINTS + [r"msh\s+[^>]*>"],
+    # x0（新固件，ADR-022 D5）：NORMAL 态**无 `msh />`**、冷启动 banner 已过 → 自动探测
+    # 「发 \n 读窗口」内须认**NORMAL 态周期性遥测**（`[X0D] type=` / `[CPU_PROFILE]`）。
+    # 正则留本文件单一来源（值取自 x0_envelope，避免两处漂移）。
+    "x0": list(x0_envelope.X0_FINGERPRINT_PATTERNS),
 }
 _READY_RE_SETS = {
     "default": _READY_RE,
     "utest": re.compile(r"FW\s+start\s+ok|msh\s+[^>]*>"),
+    # x0（ADR-022 D1）：x0 就绪语义 = 「板已 boot 且 UART 在响应」（**不含 shell**）——
+    # NORMAL 态无 `msh />`（shell 仅 FACTORY 态出现，shell 由 factory_mode_enter 建立）。
+    "x0": re.compile(x0_envelope.X0_READY_RE),
 }
 # 各指纹集的预编译正则（探测循环内避免反复 compile）
 _FINGERPRINT_SET_RE = {
@@ -392,21 +399,30 @@ class SerialConsole:
     # ---------- 命令执行 ----------
 
     def exec_sync(self, cmd: str, expect=None, timeout: float = 10.0,
-                  error_on_no_sentinel: bool = True) -> Response:
-        """执行同步命令：发 ``cmd\necho <TOKEN>``，等哨兵出现定界。
+                  error_on_no_sentinel: bool = True, sentinel_re: str = None) -> Response:
+        """执行同步命令：按固件 profile 分派定界机制。
 
-        哨兵在此处的含义仅表示「前一条同步 Shell 命令已经返回」，不表示任何异步业务
-        完成。适合 ifconfig / wifi scan / cd / cam_set 这类命令本身执行完才返回 shell 的。
+        - **default（旧固件）**：发 ``cmd\\necho <TOKEN>``，等 echo 哨兵出现定界
+          （逐字不变，向后兼容）。哨兵在此仅表示「前一条同步 Shell 命令已返回」。
+        - **x0（新固件）**：固件**不识别 `echo`**（真机 5/5 被拒，ADR-021），改用固件
+          自带的**回显行**作哨兵（``[VX_CMD] phase=TX`` / ``[VX_UTEST] ... phase=TX`` /
+          ``[X0D] type=...``），按命令前缀自动选择（``sentinel_re`` 可显式覆盖）。
+          只发 ``cmd\\n``、**不发 echo**。哨兵语义仍只表「命令已被固件接受」，**非业务完成**。
 
         Args:
             cmd: 要发送的命令（不含换行）。
             expect: 成功判据正则；None 则看无 error 关键字。
-            timeout: 等哨兵超时（秒）。
-            error_on_no_sentinel: 哨兵超时是否判失败。
+            timeout: 等哨兵/期望超时（秒）。
+            error_on_no_sentinel: 哨兵/期望超时是否判失败。
+            sentinel_re: x0 profile 下显式指定固件回显行哨兵正则；None 则按命令前缀自动选
+                （业务层一般无需传，符合 ADR-011）。default profile 忽略本参数。
 
         Returns:
             Response：含 raw/clean/success/elapsed_ms/matched/error。
         """
+        if x0_envelope.is_x0_profile(self.firmware_profile):
+            return self._exec_sync_x0(cmd, expect, timeout, error_on_no_sentinel, sentinel_re)
+
         timer = Timer().start()
         sentinel = self._gen_sentinel()
         # 记录发命令前的序号游标，作为"新输出"起点（方案 A）
@@ -440,6 +456,62 @@ class SerialConsole:
             m = re.search(expect, resp_clean)
             if m:
                 res.matched = m.group(1) if m.groups() else m.group(0)
+        return res
+
+    def _exec_sync_x0(self, cmd: str, expect, timeout: float,
+                      error_on_no_sentinel: bool, sentinel_re: str) -> Response:
+        """x0 profile 的同步命令定界（ADR-021 方案 A）：不发 echo，等固件回显行。
+
+        固件对每条命令回一行结构化确认（``[VX_CMD]`` / ``[VX_UTEST]`` / ``[X0D]``），
+        该行**紧跟命令、早于业务完成**（真机 §10：utest ≈16ms、cam ≈10ms），可作
+        「命令已送达」哨兵。定界规则：
+
+        - **有 ``expect``**（业务完成判据，如 utest result 行）：等 ``expect``；固件回显行
+          只表「命令被接受」，业务完成可能在回显行**之后**出现（utest result 行滞后于
+          ``[VX_UTEST] phase=TX``），故**不能**在回显行处截断。
+        - **无 ``expect``**（如 cam_set）：等固件回显行作「命令已被接受」的定界。
+        - 兜底：超时内既无回显行、也无 expect → 沿用「超时即失败（error_on_no_sentinel）」。
+
+        响应取「命令发出后的全部新输出」，供调用方按 expect 自行提取（不截断业务行）。
+        """
+        timer = Timer().start()
+        if sentinel_re is None:
+            sentinel_re = x0_envelope.sentinel_for_command(cmd)
+        # 记录发命令前的序号游标，作为"新输出"起点（沿用方案 A 游标定界）
+        start_seq = self._snapshot_seq()
+        # x0 固件不认 echo：只发命令本身（包络在 _write_safe 内按 profile 施加）。
+        try:
+            self._write_safe(f'{cmd}\n')
+        except SerialError as e:
+            return Response(error=str(e), elapsed_ms=timer.elapsed_ms())
+
+        if expect:
+            # 有业务判据：等业务完成正则；回显行仅作诊断（出现过即证明命令被接受）。
+            matched, _m, new = self._wait_regex(expect, timeout, start_seq)
+            sentinel_seen = re.search(sentinel_re, ansi.strip(new)) is not None
+            ok = matched
+        else:
+            # 无业务判据：等固件回显行（命令已被固件接受）作定界。
+            sentinel_seen, _m, new = self._wait_regex(sentinel_re, timeout, start_seq)
+            ok = sentinel_seen
+
+        elapsed = timer.elapsed_ms()
+        resp_clean = ansi.strip(new)
+        res = Response(raw=new, clean=resp_clean, elapsed_ms=elapsed)
+        if not ok:
+            res.error = (f"固件回显行/期望超时({timeout}s)，命令可能未送达或未完成"
+                         f"（哨兵 {sentinel_re!r}）")
+            if error_on_no_sentinel:
+                res.success = False
+                return res
+            # 否则继续按已有输出判定
+        res.success = self._judge(resp_clean, expect)
+        if expect and res.success:
+            m = re.search(expect, resp_clean)
+            if m:
+                res.matched = m.group(1) if m.groups() else m.group(0)
+        elif not expect and sentinel_seen:
+            res.matched = sentinel_re
         return res
 
     def exec_async(self, cmd: str, expect: str, send_timeout: float = 5.0,
@@ -573,12 +645,33 @@ class SerialConsole:
     # ---------- 自检 ----------
 
     def health_check(self) -> bool:
-        """打开后的自检：发一次 echo，确认收发链路正常（波特率对、不乱码）。
+        """打开后的自检：发一次探针命令，确认收发链路正常（波特率对、不乱码）。
 
         用于验证非标波特率 250000/2000000 是否被 USB-串口芯片支持。
-        echo 命令必须带引号（该固件 echo "string" 用法）。
+
+        - **default（旧固件）**：发 ``echo "EVBTEST_HELLO"``，等其回显（echo 命令必须带
+          引号，该固件 ``echo "string"`` 用法）。
+        - **x0（新固件）**：固件**不识别 `echo`**（ADR-021），改发一条**只读** op
+          （``X0_HEALTHCHECK_COMMAND``，不发 reboot），等固件回显行 ``[X0D] type=MEDIA``
+          证明链路正常。**禁用 ``x0 mode factory``**——首次进入工厂态会触发整板 reboot。
+          **兜底（D6 / TODO-CONFIRM C2）**：NORMAL 态该 op 未必回 `[X0D] type=MEDIA`；
+          若未回但**板存活信号仍在**（``X0_READY_RE``），仍视为链路正常（自检只需证 UART
+          在收发、波特率对，而非证某 op 语义）。
         """
         try:
+            if x0_envelope.is_x0_profile(self.firmware_profile):
+                # 先发只读 op，等 [X0D] type=MEDIA 回显。
+                r = self.exec_sync(x0_envelope.X0_HEALTHCHECK_COMMAND,
+                                   expect=x0_envelope.X0_HEALTHCHECK_EXPECT, timeout=5.0)
+                if r.success:
+                    logger.debug("串口自检通过（x0：只读 op 回显）")
+                    return True
+                # 兜底：未回 MEDIA 但板存活信号仍在 → 链路也正常（NORMAL 态该 op 可能不回）。
+                if re.search(x0_envelope.X0_READY_RE, ansi.strip(r.clean or "")):
+                    logger.debug("串口自检通过（x0：存活信号）")
+                    return True
+                logger.error(f"串口自检失败: 收发异常或波特率不匹配。输出: {r.clean!r}")
+                return False
             r = self.exec_sync('echo "EVBTEST_HELLO"', expect=r"EVBTEST_HELLO", timeout=5.0)
             if not r.success:
                 logger.error(f"串口自检失败: 收发异常或波特率不匹配。输出: {r.clean!r}")

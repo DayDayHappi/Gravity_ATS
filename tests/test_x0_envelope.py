@@ -99,13 +99,22 @@ class UtestCaseSetTest(unittest.TestCase):
             self.assertIsNotNone(get_module_cls(name), f"{name} 未注册")
 
     def test_utest_imu_probe_wires_testcase_from_commands(self):
-        """imu_probe 模块沿用 imu_commands.TESTCASE（B6 待真机核对），非硬编码。"""
+        """imu_probe 模块的 testcase 取自 imu_commands.TESTCASE（唯一来源），且为新固件名。"""
         import importlib
         importlib.import_module("ATS.modules")
         from ATS.modules.base import get_module_cls
         from ATS.drivers.utest import imu_commands
         cls = get_module_cls("utest_imu_probe")
         self.assertEqual(cls.testcase, imu_commands.TESTCASE)
+
+    def test_utest_imu_probe_uses_new_case_name(self):
+        """回归锁定（真机 20261216_164631 FAIL 根因）：x0 用例名必须是 imu_probe，非 imu_test。
+
+        旧名 imu_test 会被固件拒（`[VX_UTEST] case=imu_probe phase=TX rc=ARG`）→ 无 result 行 → FAIL。
+        """
+        from ATS.drivers.utest import imu_commands
+        self.assertEqual(imu_commands.TESTCASE, "imu_probe")
+        self.assertNotEqual(imu_commands.TESTCASE, "imu_test")
 
     def test_utest_scenario_declares_ten_cases(self):
         from ATS.core.config import load_scenario, CONFIG_DIR
@@ -169,20 +178,32 @@ class SerialConsoleApplyOnceTest(unittest.TestCase):
 
 
 class FactoryModeEnterTest(unittest.TestCase):
-    """factory_mode_enter prepare 动作：仅 x0 执行、循环直至就绪、达上限不抛错。"""
+    """factory_mode_enter prepare 动作：仅 x0 执行、连发直至就绪、达上限不抛错。
+
+    实现为「快速连发 + 自循环起点累积输出判就绪」（ADR-022 D4 真机校正），故 fake console
+    提供 ``snapshot_rx_cursor``/``_buffer_text_since``（累积输出接口）。
+    """
 
     class _FakeConsole:
         def __init__(self, ready_after=0):
             self.calls = []
             self._ready_after = ready_after
+            self._rx = ""
 
-        def exec_sync(self, cmd, expect=None, timeout=10.0, error_on_no_sentinel=True):
+        def exec_sync(self, cmd, expect=None, timeout=10.0,
+                      error_on_no_sentinel=True, sentinel_re=None):
             from ATS.core.result import Response
             self.calls.append(cmd)
-            # 前 ready_after 次未就绪，之后命中。
-            success = len(self.calls) > self._ready_after
-            return Response(raw="", clean="current=FACTORY phase=READY" if success else "",
-                           success=success, elapsed_ms=1)
+            # 前 ready_after 次调用后累积输出仍无就绪行，之后出现。
+            if len(self.calls) > self._ready_after:
+                self._rx = "[X0D] type=MODE current=FACTORY target=FACTORY phase=READY"
+            return Response(raw="", clean="", success=False, elapsed_ms=1)
+
+        def snapshot_rx_cursor(self):
+            return 0
+
+        def _buffer_text_since(self, start_seq):
+            return self._rx
 
     def _ctx(self, profile, console):
         from ATS.core.context import Context
@@ -205,7 +226,7 @@ class FactoryModeEnterTest(unittest.TestCase):
         ctx = self._ctx("x0", console)
         # 缩短重试间隔避免测试变慢
         PREPARE_ACTIONS["factory_mode_enter"](
-            ctx, {"firmware": {"factory": {"interval": 0, "max_attempts": 5}}})
+            ctx, {"firmware": {"factory": {"interval": 0, "max_attempts": 10}}})
         self.assertEqual(len(console.calls), 4)
         self.assertTrue(all(c == xe.FACTORY_MODE_COMMAND for c in console.calls))
         self.assertTrue(all(not c.startswith("x0 media vx") for c in console.calls))
@@ -216,8 +237,8 @@ class FactoryModeEnterTest(unittest.TestCase):
         ctx = self._ctx("x0", console)
         # 不抛错 → 返回；调用次数 == max_attempts
         PREPARE_ACTIONS["factory_mode_enter"](
-            ctx, {"firmware": {"factory": {"interval": 0, "max_attempts": 3}}})
-        self.assertEqual(len(console.calls), 3)
+            ctx, {"firmware": {"factory": {"interval": 0, "max_attempts": 10}}})
+        self.assertEqual(len(console.calls), 10)
 
 
 if __name__ == "__main__":

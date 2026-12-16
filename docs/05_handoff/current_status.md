@@ -2,7 +2,14 @@
 
 ## Current Version
 
-分支 `apoll_vx100_utest`（x0/app 重构固件适配线）。**新固件（`Build-MCU-094-R165-AL22`，profile `X0_FACTORY`，board `EVB_X0`）适配已定稿、待 Code Agent 实施**：命令前缀包络（cam `x0 media vx cmd <cmd>` / utest `x0 media vx utest_run <case>`）+ 工厂模式引导（`x0 mode factory` 重复发送 ≥5 次）+ 判据按真机证据更新。见 [ADR-020](../02_design/decision_record/ADR-020-x0固件命令前缀包络与工厂引导.md)、[任务单](../03_development/archive/code_task_x0命令前缀与工厂引导.md)、[test_report_20261215](../04_testing/test_report_20261215_x0固件_app重构实测.md)。**阻塞项（TODO-CONFIRM）**：WiFi/eMMC/FTP 前缀形态、photo/video/rtmp 完成串、factory 就绪标志、新 utest case 判据均无真机样本。
+分支 `apoll_vx100_utest`（x0/app 重构固件适配线）。**新固件（`Build-MCU-094-R165-AL22`，profile `X0_FACTORY`，board `EVB_X0`）阶段 1 已实施·待真机**（Code Agent，devlog `20261215_2107`）：命令前缀包络（cam `x0 media vx cmd <cmd>` / utest `x0 media vx utest_run <case>`）+ 工厂模式引导（`factory_mode_enter` prepare 动作，`x0 mode factory` 重复发送）+ 固件 profile 分派键 + utest case 集 8→10；离线 147 tests OK。见 [ADR-020](../02_design/decision_record/ADR-020-x0固件命令前缀包络与工厂引导.md)、[任务单](../03_development/archive/code_task_x0命令前缀与工厂引导.md)、[test_report_20261215](../04_testing/test_report_20261215_x0固件_app重构实测.md)、[真机指引](../04_testing/test_guide_20261215_x0真机验证.md)。
+
+> **⚠ 范围更正（用户 2026-12-16）**：本固件**无 WiFi、无 eMMC、无 FTP、无推流（RTMP）功能**，具备 **`echo` + 拍照 + 录像 + utest**。故：① **不测 WiFi/FTP/eMMC/推流**（现有 normal/stress/aging 等依赖 WiFi+FTP+推流，**本固件不可用**）；② 需新建「无网络纯 cam」x0 专用场景（photo/video `ftp_download:false`，prepare 仅 `serial_init + factory_mode_enter + preclean`）。
+> **真机已确认（2026-12-16）**：photo/video 完成串=旧值不变（无存盘路径）；utest `x0 media vx utest_run <case>` 跑通、result 行未变、**9 case 业务串+耗时已取**；工厂就绪=`current=FACTORY`+`phase=READY`（首次 reboot + BUSY）。
+> **🔴🔴 架构级（已裁定·待实施）**：
+> ① **鸡生蛋**：x0 **NORMAL 态无 shell** → `serial_init` 等 `msh />` 卡死 → `factory_mode_enter` 到不了 → [ADR-022](../02_design/decision_record/ADR-022-x0固件引导顺序与就绪语义.md)（Accepted，任务单 [code_task_x0引导顺序与就绪语义.md](../03_development/archive/code_task_x0引导顺序与就绪语义.md)）。**当前总阻塞**。
+> ② **`echo` 失效**：x0 不识别 `echo`（含带引号，5/5）→ `exec_sync` 哨兵不可用 → [ADR-021](../02_design/decision_record/ADR-021-x0固件exec_sync哨兵定界失效与替代方案.md)（Accepted·方案 A **已实施** devlog `20261216_1602`，真机路径受阻于①）。
+> **另 3 项复核修复**（`imu_probe` 用例名 / factory 就绪正则收窄 / `system.firmware.profile` 回写，**后两项并入 ADR-022 D4/一致性**）——见 known_issue。
 
 > 以下为自 `new_arch` 继承的历史状态（旧固件链路），仍适用。
 
