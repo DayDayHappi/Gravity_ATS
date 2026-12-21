@@ -1,0 +1,72 @@
+# x0 固件专用场景（`Build-MCU-094`，profile `X0_FACTORY`）：无 WiFi / eMMC / FTP / 推流。
+# 用途：x0 固件**全量功能验证**——把 stress.yaml 中**未注释的**拍照/录像命令全部纳入，
+#       外加 utest 全部 10 个 case，构成 x0 完整功能冒烟/回归场景（纯串口判据）。
+#
+# prepare：serial_init → factory_mode_enter（ADR-020 工厂引导；快速连发 `x0 mode factory`
+#   直至 `current=FACTORY`+`phase=READY`；仅 firmware_profile=x0 时执行）。
+#   x0 就绪语义（ADR-022）：NORMAL 态**无 shell**（`msh />` 仅 FACTORY 态有），故
+#   `serial_init` 只证「板存活」（认 `[X0D] type=`/`[CPU_PROFILE]`），shell 由
+#   `factory_mode_enter` 建立；板真死仍 fail-closed。
+#   **不含 preclean**：preclean 发 `cd /`（eMMC 命令）+ stop video/rtmp，本固件无 eMMC/推流，
+#   且 `cd /` 属 exec_sync（旧哨兵）——对本固件无意义（ADR-021 §3 C3）。
+#   **不含 wifi_connect / ftp_ready / preview_start / power_switch_init / health_monitor**
+#   （本固件无 WiFi/FTP/推流；不接上下电/健康监测）。
+# tasks：
+#   - photo × 8：stress.yaml 未注释的可用集合（hdr/mfnr/auto-12m + single-{1080p,720p,12m}
+#     + heif-{12m,3m}）；本固件无 FTP → 追加 `ftp_download: false` 走纯串口判据
+#     （`Capture completed successfully.`）。
+#   - video × 16：stress.yaml 未注释的可用集合（3k×1 / 1080p×3 / sd1080p×4 / 720p×4 /
+#     480p×4，均 h265 为主；每条 duration 20 沿用 stress 值）；`ftp_download: false` 纯录
+#     （判据 `Video recording completed successfully.`）。
+#   - utest × 10：新固件全 case 集（ADR-020 §4.2，顺序取自 utest.yaml）。
+# cleanup：仅 close_serial。
+
+scenario:
+  name: x0_cam
+  firmware_profile: x0        # ADR-020：业务命令加 `x0 media vx ...` 包络
+                              # ADR-021：exec_sync 改用固件回显行哨兵（不发 echo）
+  preview:
+    enabled: false
+  prepare:
+    - serial_init
+    - factory_mode_enter      # ADR-020：进工厂态（必须在 serial_init 之后）
+  loop:
+    enable: true
+    count: 100                  # 整轮循环 3 次（photo×8 + video×13 + utest×9 各跑 3 轮）
+  tasks:
+      # ── utest：新固件全 10 case（ADR-020 §4.2，顺序取自 utest.yaml）──
+    - module: utest_flash_read
+    - module: utest_imu_probe
+    - module: utest_pvt
+    # - module: utest_key
+    - module: utest_pmic_rw
+    - module: utest_efuse
+    - module: utest_cam
+    - module: utest_pvt_auto
+    - module: utest_flash_xip_speed
+    - module: utest_led
+    # ── photo：stress 未注释可用集（+ ftp_download:false 走纯串口判据）──
+
+    - module: photo
+      repeat: 1
+      override:
+        ftp_download: false
+        photo_modes: [{mode: single, size: 12m}]
+
+    - module: video
+      repeat: 1
+      duration: 20
+      override:
+        ftp_download: false
+        video_params:
+          res: "1080p"
+          fps: 30
+          eis: 1
+          codec: "h265"
+          bitrate: 18000000
+          gop: 30
+          vui: "709"
+
+
+  cleanup:
+    - close_serial

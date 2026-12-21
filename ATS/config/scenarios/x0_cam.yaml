@@ -32,7 +32,7 @@ scenario:
     - factory_mode_enter      # ADR-020：进工厂态（必须在 serial_init 之后）
   loop:
     enable: true
-    count: 3                  # 整轮循环 3 次（photo×8 + video×13 + utest×9 各跑 3 轮）
+    count: 100                  # 整轮循环 3 次（photo×8 + video×13 + utest×9 各跑 3 轮）
   tasks:
       # ── utest：新固件全 10 case（ADR-020 §4.2，顺序取自 utest.yaml）──
     - module: utest_flash_read
@@ -46,31 +46,31 @@ scenario:
     - module: utest_flash_xip_speed
     - module: utest_led
     # ── photo：stress 未注释可用集（+ ftp_download:false 走纯串口判据）──
-    # - module: photo
-    #   repeat: 1
-    #   override:
-    #     ftp_download: false
-    #     photo_modes: [{mode: hdr, size: 12m}]
-    # - module: photo
-    #   repeat: 1
-    #   override:
-    #     ftp_download: false
-    #     photo_modes: [{mode: mfnr, size: 12m}]
-    # - module: photo
-    #   repeat: 1
-    #   override:
-    #     ftp_download: false
-    #     photo_modes: [{mode: auto, size: 12m}]
-    # - module: photo
-    #   repeat: 1
-    #   override:
-    #     ftp_download: false
-    #     photo_modes: [{mode: single, size: 1080p}]
-    # - module: photo
-    #   repeat: 1
-    #   override:
-    #     ftp_download: false
-    #     photo_modes: [{mode: single, size: 720p}]
+    - module: photo
+      repeat: 1
+      override:
+        ftp_download: false
+        photo_modes: [{mode: hdr, size: 12m}]
+    - module: photo
+      repeat: 1
+      override:
+        ftp_download: false
+        photo_modes: [{mode: mfnr, size: 12m}]
+    - module: photo
+      repeat: 1
+      override:
+        ftp_download: false
+        photo_modes: [{mode: auto, size: 12m}]
+    - module: photo
+      repeat: 1
+      override:
+        ftp_download: false
+        photo_modes: [{mode: single, size: 1080p}]
+    - module: photo
+      repeat: 1
+      override:
+        ftp_download: false
+        photo_modes: [{mode: single, size: 720p}]
     - module: photo
       repeat: 1
       override:
@@ -82,32 +82,20 @@ scenario:
     #     ftp_download: false
     #     photo_modes: [{mode: heif, size: 12m}]
     # ── video：stress 未注释可用集（原样照搬，含 ftp_download:false）──
-    # - module: video
-    #   repeat: 1
-    #   duration: 20
-    #   override:
-    #     ftp_download: false
-    #     video_params:
-    #       res: "3k"
-    #       fps: 30
-    #       eis: 2
-    #       codec: "h265"
-    #       bitrate: 18000000
-    #       gop: 30
-    #       vui: "709"
-    # - module: video
-    #   repeat: 1
-    #   duration: 20
-    #   override:
-    #     ftp_download: false
-    #     video_params:
-    #       res: "1080p"
-    #       fps: 30
-    #       eis: 1
-    #       codec: "h264"
-    #       bitrate: 18000000
-    #       gop: 30
-    #       vui: "709"
+
+    - module: video
+      repeat: 1
+      duration: 20
+      override:
+        ftp_download: false
+        video_params:
+          res: "1080p"
+          fps: 30
+          eis: 1
+          codec: "h264"
+          bitrate: 18000000
+          gop: 30
+          vui: "709"
     - module: video
       repeat: 1
       duration: 20
@@ -121,58 +109,58 @@ scenario:
           bitrate: 18000000
           gop: 30
           vui: "709"
-    # - module: video
-    #   repeat: 1
-    #   duration: 20
-    #   override:
-    #     ftp_download: false
-    #     video_params:
-    #       res: "1080p"
-    #       fps: 30
-    #       eis: 2
-    #       codec: "h265"
-    #       bitrate: 18000000
-    #       gop: 30
-    #       vui: "709"
-    # - module: video
-    #   repeat: 1
-    #   duration: 20
-    #   override:
-    #     ftp_download: false
-    #     video_params:
-    #       res: "sd1080p"
-    #       fps: 30
-    #       eis: 0
-    #       codec: "h265"
-    #       bitrate: 18000000
-    #       gop: 30
-    #       vui: "709"
-    # - module: video
-    #   repeat: 1
-    #   duration: 20
-    #   override:
-    #     ftp_download: false
-    #     video_params:
-    #       res: "sd1080p"
-    #       fps: 30
-    #       eis: 1
-    #       codec: "h265"
-    #       bitrate: 18000000
-    #       gop: 30
-    #       vui: "709"
-    # - module: video
-    #   repeat: 1
-    #   duration: 20
-    #   override:
-    #     ftp_download: false
-    #     video_params:
-    #       res: "sd1080p"
-    #       fps: 30
-    #       eis: 2
-    #       codec: "h265"
-    #       bitrate: 18000000
-    #       gop: 30
-    #       vui: "709"
+    - module: video
+      repeat: 1
+      duration: 20
+      override:
+        ftp_download: false
+        video_params:
+          res: "1080p"
+          fps: 30
+          eis: 2
+          codec: "h265"
+          bitrate: 18000000
+          gop: 30
+          vui: "709"
+    - module: video
+      repeat: 1
+      duration: 20
+      override:
+        ftp_download: false
+        video_params:
+          res: "sd1080p"
+          fps: 30
+          eis: 0
+          codec: "h265"
+          bitrate: 18000000
+          gop: 30
+          vui: "709"
+    - module: video
+      repeat: 1
+      duration: 20
+      override:
+        ftp_download: false
+        video_params:
+          res: "sd1080p"
+          fps: 30
+          eis: 1
+          codec: "h265"
+          bitrate: 18000000
+          gop: 30
+          vui: "709"
+    - module: video
+      repeat: 1
+      duration: 20
+      override:
+        ftp_download: false
+        video_params:
+          res: "sd1080p"
+          fps: 30
+          eis: 2
+          codec: "h265"
+          bitrate: 18000000
+          gop: 30
+          vui: "709"
     # # - module: video
     # #   repeat: 1
     # #   duration: 20
@@ -186,45 +174,45 @@ scenario:
     # #       bitrate: 18000000
     # #       gop: 30
     # #       vui: "709"
-    # - module: video
-    #   repeat: 1
-    #   duration: 20
-    #   override:
-    #     ftp_download: false
-    #     video_params:
-    #       res: "720p"
-    #       fps: 30
-    #       eis: 0
-    #       codec: "h265"
-    #       bitrate: 18000000
-    #       gop: 30
-    #       vui: "709"
-    # - module: video
-    #   repeat: 1
-    #   duration: 20
-    #   override:
-    #     ftp_download: false
-    #     video_params:
-    #       res: "720p"
-    #       fps: 30
-    #       eis: 1
-    #       codec: "h265"
-    #       bitrate: 18000000
-    #       gop: 30
-    #       vui: "709"
-    # - module: video
-    #   repeat: 1
-    #   duration: 20
-    #   override:
-    #     ftp_download: false
-    #     video_params:
-    #       res: "720p"
-    #       fps: 30
-    #       eis: 2
-    #       codec: "h265"
-    #       bitrate: 18000000
-    #       gop: 30
-    #       vui: "709"
+    - module: video
+      repeat: 1
+      duration: 20
+      override:
+        ftp_download: false
+        video_params:
+          res: "720p"
+          fps: 30
+          eis: 0
+          codec: "h265"
+          bitrate: 18000000
+          gop: 30
+          vui: "709"
+    - module: video
+      repeat: 1
+      duration: 20
+      override:
+        ftp_download: false
+        video_params:
+          res: "720p"
+          fps: 30
+          eis: 1
+          codec: "h265"
+          bitrate: 18000000
+          gop: 30
+          vui: "709"
+    - module: video
+      repeat: 1
+      duration: 20
+      override:
+        ftp_download: false
+        video_params:
+          res: "720p"
+          fps: 30
+          eis: 2
+          codec: "h265"
+          bitrate: 18000000
+          gop: 30
+          vui: "709"
     # # - module: video
     # #   repeat: 1
     # #   duration: 20
@@ -238,45 +226,45 @@ scenario:
     # #       bitrate: 18000000
     # #       gop: 30
     # #       vui: "709"
-    # - module: video
-    #   repeat: 1
-    #   duration: 20
-    #   override:
-    #     ftp_download: false
-    #     video_params:
-    #       res: "480p"
-    #       fps: 30
-    #       eis: 0
-    #       codec: "h265"
-    #       bitrate: 18000000
-    #       gop: 30
-    #       vui: "709"
-    # - module: video
-    #   repeat: 1
-    #   duration: 20
-    #   override:
-    #     ftp_download: false
-    #     video_params:
-    #       res: "480p"
-    #       fps: 30
-    #       eis: 1
-    #       codec: "h265"
-    #       bitrate: 18000000
-    #       gop: 30
-    #       vui: "709"
-    # - module: video
-    #   repeat: 1
-    #   duration: 20
-    #   override:
-    #     ftp_download: false
-    #     video_params:
-    #       res: "480p"
-    #       fps: 30
-    #       eis: 2
-    #       codec: "h265"
-    #       bitrate: 18000000
-    #       gop: 30
-    #       vui: "709"
+    - module: video
+      repeat: 1
+      duration: 20
+      override:
+        ftp_download: false
+        video_params:
+          res: "480p"
+          fps: 30
+          eis: 0
+          codec: "h265"
+          bitrate: 18000000
+          gop: 30
+          vui: "709"
+    - module: video
+      repeat: 1
+      duration: 20
+      override:
+        ftp_download: false
+        video_params:
+          res: "480p"
+          fps: 30
+          eis: 1
+          codec: "h265"
+          bitrate: 18000000
+          gop: 30
+          vui: "709"
+    - module: video
+      repeat: 1
+      duration: 20
+      override:
+        ftp_download: false
+        video_params:
+          res: "480p"
+          fps: 30
+          eis: 2
+          codec: "h265"
+          bitrate: 18000000
+          gop: 30
+          vui: "709"
     # - module: video
     #   repeat: 1
     #   duration: 20
