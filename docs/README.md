@@ -41,6 +41,11 @@
 1. [04_testing/test_report_20261120_photo_mode_size全枚举.md](04_testing/test_report_20261120_photo_mode_size全枚举.md) — `cam_set photo <mode> size <size>` 42 组合实测（15 可拍 / 12 被拒 / 10 open 失败 / 5 fcov 有毒）；`8m/w8m` 危险、`fcov` 须排除
 2. 相关决策：[ADR-018](02_design/decision_record/ADR-018-photo参数结构化.md)、[任务单](03_development/archive/code_task_photo_size关键字显式化.md)、[known_issue](05_handoff/known_issue.md)
 
+### 需求整理（待实施）
+
+1. [新增需求_photo拍照时间检测.md](03_development/archive/新增需求_photo拍照时间检测.md) — **已实施（devlog `20261222_1401`）**：拍照成功路径解析固件时间戳（`encDone`=末条`lastPIC1` / `strmOn` / `SnapStream E` / `frame_num`=主图张数），按 `(frame_conv+frame_num)*factor*frame_ms*1000` 判拍照耗时异常（**只写 detail，不改 PASS/FAIL**；开关 `photo_time_check` 默认开；Level 1，无 ADR）。任务单 [code_task_photo拍照时间检测.md](03_development/archive/code_task_photo拍照时间检测.md)
+2. 相关：[next_step](05_handoff/next_step.md)（P0 待办）
+
 ### 固件能力实测（video 录像矩阵）
 
 1. [04_testing/test_report_20261123_video关键字式60组合实测.md](04_testing/test_report_20261123_video关键字式60组合实测.md) — `cam_set video` 关键字式语法 60 组合实测（OK 47 / SET_FAIL 12 / STUCK 1）；**固件只认关键字式**（位置式被拒）、1080p+fps60 不支持、`sd1080p fps60 eis2 h265` 固件 stop 挂死

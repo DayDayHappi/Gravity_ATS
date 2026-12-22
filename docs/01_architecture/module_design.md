@@ -91,6 +91,8 @@
 - **Lifecycle**：每模式一次动作；FTP 下载 JPEG 校验为辅助，失败降级不判 FAIL。
 - **产物构成（校验需分类）**：一次拍照目录同时含主图 `Image_<ts>_<n>.jpg`（1008×4032 等，≥12KB）、固件缩略图 `Image_<ts>_thum.jpg`（480×360，约 9KB）、heif 模式为 `.heic`（7~83KB）。校验按 `_classify_image` 分类后取对应阈值（BUG-008）；**不得对全部文件套用同一阈值**。
 - **容量前置（范围外，不做）**：固件 eMMC 写满时报 `eMMC full: not enough free space` 并拒绝拍照，模块随之 FAIL。**eMMC 容量不属脚本职责**（用户 2026-11-06 决策），模块不做容量检查、不执行 `clean_emmc`、不自动清理；长跑由人工控制轮次或运行前 `--format`。详见 `05_handoff/known_issue.md`。
+- **拍照时间异常检测（Level 1，已实施 devlog `20261222_1401`）**：每次拍照成功后，从本次 `exec_async` 的 `r.clean` 解析 4 个固件值 → `strmOn`（出流起点，us）、`frame_conv`（`SnapStream E @ frmN`）、`frame_num`（**主图张数** = `Capture Stop Success: total frames = N`）、`encDone`（`lastPIC1 encDone` 的**末条** = 缩略图编码完成）；按 `actual=(encDone-strmOn) > theory=(frame_conv+frame_num)*factor*frame_ms*1000` 判耗时异常。**只观测、不改判据**（异常仅追加 `TestResult.detail` 告警，不改 photo PASS/FAIL）。开关/系数在 `config/modules/photo.yaml`（`photo_time_check` 默认 true、`photo_time_factor` 1.3、`photo_frame_ms` 33）；正则与缺省常量唯一来源 `drivers/photo_commands.py`（ADR-011）；关键字缺失仅 warn 跳过、不判 FAIL。
+  - 口径要点（真机取证）：`strmOn`/`SnapStream E` 每次各 1 条；`lastPIC1` 有缩略图时 2 条（主图 N=1 + 缩略图）→ 取末条；**`frame_num` 取主图张数**（非 `frame num=N`）。详见 `03_development/archive/新增需求_photo拍照时间检测.md` §3.4。
 
 ## video
 

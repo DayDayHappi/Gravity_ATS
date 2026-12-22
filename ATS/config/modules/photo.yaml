@@ -12,3 +12,7 @@ photo_thumb_min_size_kb: 4     # 固件缩略图 *_thum.jpg（实测 8.4–22.5K
 photo_heif_min_size_kb: 4      # HEIC（实测 6.9–83KB）
 photo_settle_delay: 1.0    # 模式切换后稳定延时(秒)
 photo_capture_timeout: 10
+# 拍照时间异常检测（ADR-011 可选能力：默认开、只打印不改判据）
+photo_time_check: true       # false = 不做拍照时间检测
+photo_time_factor: 1.3       # 理论时间余量系数
+photo_frame_ms: 33           # 每帧≈33ms（约 30fps）

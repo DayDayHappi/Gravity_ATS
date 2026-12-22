@@ -26,6 +26,27 @@ PHOTO_CAPTURE_TIMEOUT = 30.0
 # 实测拍照存盘目录（大写）
 _PIC_DIR = "/emmc/PIC"
 
+# ---------------------------------------------------------------------------
+# 拍照时间异常检测——关键字正则（唯一来源，业务层不得内联，ADR-011）。
+# 口径（用户 2026-12-22 定案，详见 docs/03_development/archive/
+# 新增需求_photo拍照时间检测.md §3.4）：
+#   strmOn    本窗唯一（本次出流起点，行打印位置靠后但值属本次）；
+#   frame_conv SnapStream E 收敛帧数，本窗唯一；
+#   frame_num  主图张数 = `Capture Stop Success: total frames = N`（**不是**
+#              `frame num=N`，后者是多图/缩略图段）；
+#   encDone    恒锁 `lastPIC1`，取**末条**（= 缩略图编码完成；无缩略图时为
+#              该唯一条）。
+# 注意：串口分块可能把 "@" 与数字切到两行 → 用 @\s*(\d+) 容忍跨行。
+PHOTO_STRM_ON_RE     = r"\[cap\]\[perf\]\s+strmOn@\s*(\d+)"
+PHOTO_SNAP_CONV_RE   = r"SnapStream E @ frm(\d+)"
+PHOTO_FRAME_TOTAL_RE = r"Capture Stop Success: total frames = (\d+)"
+PHOTO_ENC_DONE_RE    = r"\[JPEG\]\s+lastPIC1\s+encDone@\s*(\d+)"
+
+# 缺省系数（可配置；代码只放缺省值，实际由 photo.yaml 覆盖）。
+PHOTO_TIME_CHECK_DEFAULT  = True    # 默认开启拍照时间检测
+PHOTO_TIME_FACTOR_DEFAULT = 1.3     # 理论时间余量系数
+PHOTO_FRAME_MS_DEFAULT    = 33      # 每帧≈33ms（约 30fps）
+
 
 class PhotoParamsError(ValueError):
     """非法的拍照参数（枚举外 / 缺 mode / num 非整数 / 旧字符串形式）。"""

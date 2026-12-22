@@ -7,7 +7,7 @@
    - AtsCli.exe + _internal/（PyInstaller 自动生成）
    - config/（★ 用户可编辑配置，T5：upload 收敛 + 去敏感项）
    - tools/ffmpeg/（ffprobe.exe / ffmpeg.exe / ffplay.exe 三件套）
-   - run_normal.bat / run_stress.bat / run_aging.bat / run_no_network.bat
+   - run_<场景>.bat 启动器（见 _write_launchers）
    - 使用说明.txt
 3. 打 zip 交付物 dist/AtsCli_release.zip。
 
@@ -15,6 +15,7 @@
     python scripts/build_windows_exe.py
     python scripts/build_windows_exe.py --python .venv-cli/Scripts/python.exe
     python scripts/build_windows_exe.py --skip-zip
+    python scripts/build_windows_exe.py --zip-suffix apoll_vx100_utest_20261221
 
 说明：
 - 打包机需装 pyinstaller（脚本会在指定解释器内检测，缺失时提示安装命令）。
@@ -43,6 +44,23 @@ ONEDIR = os.path.join(DIST, "AtsCli")
 STAGING_CONFIG = os.path.join(DIST, "_atscli_config_src")   # 打包前收敛的内置配置临时 staging
 
 FFMPEG_TOOLS = ("ffprobe.exe", "ffmpeg.exe", "ffplay.exe")
+
+# 启动器清单（场景名 → run_<场景>.bat）。按分支场景集维护；
+# apoll_vx100_utest 分支新增 utest / x0_easy / x0_cam / video_only / photo_only。
+# 无网络场景（x0 固件：无 WiFi/FTP/推流）不含 ffmpeg 依赖亦可运行。
+LAUNCHERS = (
+    ("run_normal", "normal"),
+    ("run_stress", "stress"),
+    ("run_aging", "aging"),
+    ("run_no_network", "no_network"),
+    ("run_stress_NoFtp_NoRtmp", "stress_NoFtp_NoRtmp"),
+    # apoll_vx100_utest 分支
+    ("run_utest", "utest"),
+    ("run_x0_easy", "x0_easy"),
+    ("run_x0_cam", "x0_cam"),
+    ("run_photo_only", "photo_only"),
+    ("run_video_only", "video_only"),
+)
 
 BAT_TEMPLATE = '@echo off\r\n".\\AtsCli.exe" --scenario {scenario} --no-interactive-wifi\r\n'
 
@@ -79,6 +97,12 @@ USAGE_TXT = """VX100 EVB 上位机自动化测试脚本 —— 发布版使用�
 - no_network：无网络纯拍摄/录像场景（不用 FTP / 推流）。
 - stress_NoFtp_NoRtmp：无网络压测（不连 WiFi / 不启动 FTP / 不推流），photo×11 模式 +
   video×12 分辨率纯拍摄/录像，整轮循环 200 次；prepare 不挂 wifi_connect/ftp_ready/preview。
+
+【x0 新固件场景（Build-MCU-094，无 WiFi / eMMC / FTP / 推流，纯串口判据）】
+- utest：固件板级自检（10 个 utest case），工厂模式引导 + 逐 case 判定。
+- x0_easy / x0_cam：x0 固件拍照/录像 + utest 全功能验证（no-network，无需 ffmpeg）。
+- photo_only / video_only：仅拍照 / 仅录像（ftp_download:false，纯串口判据）。
+  以上场景不依赖 FTP/RTMP；ffprobe 仅在含 rtmp 的场景或视频完整性校验时需要。
 
 【防火墙（含 FTP 下载的 photo/video 场景）】
 - 需放行 FTP 主动模式数据端口 1024-65535（及 RTMP 1935）。
@@ -191,17 +215,11 @@ def _copy_ffmpeg(dst_dir):
 
 
 def _write_launchers(dst_dir):
-    for name, scenario in (
-        ("run_normal", "normal"),
-        ("run_stress", "stress"),
-        ("run_aging", "aging"),
-        ("run_no_network", "no_network"),
-        ("run_stress_NoFtp_NoRtmp", "stress_NoFtp_NoRtmp"),
-    ):
+    for name, scenario in LAUNCHERS:
         with open(os.path.join(dst_dir, f"{name}.bat"), "w", encoding="ascii",
                   newline="\r\n") as f:
             f.write(BAT_TEMPLATE.format(scenario=scenario))
-    _log("  启动器 bat 已生成（normal/stress/aging/no_network/stress_NoFtp_NoRtmp）")
+    _log("  启动器 bat 已生成（" + "/".join(s for _, s in LAUNCHERS) + "）")
 
 
 def assemble_release():
@@ -219,8 +237,9 @@ def assemble_release():
     _log("  使用说明.txt 已生成")
 
 
-def make_zip():
-    zip_path = os.path.join(DIST, "AtsCli_release")
+def make_zip(suffix=""):
+    base = "AtsCli_release" + (f"_{suffix}" if suffix else "")
+    zip_path = os.path.join(DIST, base)
     if os.path.exists(zip_path + ".zip"):
         os.remove(zip_path + ".zip")
     _log("打 zip ...")
@@ -232,6 +251,8 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description="Windows onedir exe 打包发布组装")
     ap.add_argument("--python", help="打包机 Python 解释器（默认 .venv-cli\\Scripts\\python.exe）")
     ap.add_argument("--skip-zip", action="store_true", help="不打 zip，只留 dist/AtsCli/ 目录")
+    ap.add_argument("--zip-suffix", default="",
+                    help="zip 文件名后缀（如分支名/日期），产出 dist/AtsCli_release_<后缀>.zip；默认无后缀")
     args = ap.parse_args(argv)
 
     python = _find_python(args.python)
@@ -246,7 +267,7 @@ def main(argv=None):
     # 清理 staging（发布目录已含正式收敛后的 exe 同级 config/）
     shutil.rmtree(STAGING_CONFIG, ignore_errors=True)
     if not args.skip_zip:
-        make_zip()
+        make_zip(args.zip_suffix)
     _log("完成。发布目录: dist/AtsCli/  （可整个文件夹或 AtsCli_release.zip 给用户）")
     return 0
 

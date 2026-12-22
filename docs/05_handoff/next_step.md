@@ -2,6 +2,32 @@
 
 > 只保留未完成任务，按优先级。
 
+## 🔴 P0 — photo 拍照时间异常检测（**已实施·待真机**）
+
+**状态**：✅ **已实施**（Code Agent，devlog `20261222_1401`；Document Agent 复核通过 → 需求文档 §10）。离线 11 测 OK + 真机日志回放 40 拍全部解析正常（比值 0.78~0.98、无 ⚠）。**真机实跑待确认**（跑一轮 stress 看 report detail 渲染）。
+**实施落点**：`drivers/photo_commands.py` 4 正则 + 3 缺省常量；`modules/photo.py` `_check_photo_time` + `_mk(extra)`；`photo.yaml` 3 键；`tests/test_photo_time_check.py`（11 例）。**不改判据链路**（Q4：异常只追 detail）。
+
+**需求（用户 2026-12-22）**：每次拍照的成功路径上，额外做一次「拍照耗时是否异常」检测——从本次拍照串口输出解析固件时间戳/帧计数，按公式 `理论时间=(frame_conv+frame_num)*1.3*33ms`、`(encDone-strmOn)us > 理论时间` 判异常。
+
+**需求文档**：[新增需求_photo拍照时间检测.md](../03_development/archive/新增需求_photo拍照时间检测.md)（含 §3.4 真机取证、§10 复核结论）。
+**任务单**：[code_task_photo拍照时间检测.md](../03_development/archive/code_task_photo拍照时间检测.md)（**Q1~Q8 全部定案**，已实施）。
+**devlog**：[20261222_1401_photo拍照时间检测.md](../03_development/devlog/20261222_1401_photo拍照时间检测.md)。
+
+**定性**：Level 1 模块内新增辅助判据，无需新 ADR；遵守 ADR-011（正则/常量沉淀 `photo_commands.py`，业务不内联）。
+
+**定案口径（Q1~Q8）**：
+- `strmOn`（本窗唯一）/ `SnapStream E`（本窗唯一）/ `frame_num`=**主图张数**（`total frames`）/ `encDone`=**末条 `lastPIC1`**；
+- 公式 `actual=(encDone-strmOn)` vs `theory=(frame_conv+frame_num)*factor*frame_ms*1000`（factor 1.3 / frame_ms 33，可配）；
+- **只打印不改判据**（Q4：异常仅追 detail，不改 PASS/FAIL）；开关 `photo_time_check` 默认开。
+
+**判定**：定案口径下正常拍照比值 0.78~0.98（<1，不误判）；真机回放 40 拍全正常。
+
+**⏳ 真机待办（仅剩）**：跑一轮 stress，确认 report 的 detail 列显示 `拍照耗时 … / 理论 … (比值 …)`，且异常样本出 `⚠ 耗时异常`（devlog 真机节待回填）。
+
+**既有失败（另案）**：`test_x0_sentinel::test_scenario_loads_and_validates`（`x0_cam` photo 8→6，HEAD 07e53d1 引入，与本次无关）。
+
+---
+
 ## 🔴🔴 P0 — x0 引导顺序与就绪语义（**鸡生蛋**，ADR-022，待实施·Code Agent）
 
 **真机暴露（2026-12-16）**：x0 **只有 FACTORY 态有 `msh />`**，NORMAL 态只刷遥测（`msh` 0 次）→ `serial_init` 的 `wait_for_ready`（等 `msh />`）在 NORMAL 态**永等不到** → 60s 超时 → `raise` → **`factory_mode_enter`（送板进 FACTORY 者）永远到不了**。`x0_cam` 因此跑不起来，ADR-021 哨兵真机路径也**受阻未执行**。

@@ -20,6 +20,7 @@
 即 PASS，仅扫描 /emmc/PIC/<ts>/ 作落盘证据展示，不做 JPEG 头/大小校验。
 """
 import os
+import re
 import time
 
 from .base import TestModule, register
@@ -143,11 +144,15 @@ class PhotoModule(TestModule):
         if not r.success:
             return self._mk(name, "FAIL", "拍照未完成保存", r.clean[-300:], timer)
 
+        # 2.1 拍照时间异常检测（只观测、不改判据，Q4；详见 _check_photo_time）。
+        #     每次拍照后解析本次输出（r.clean），成功路径的每条 detail 都带上它，
+        #     否则告警会随 return 路径丢失。开关关闭 / 关键字缺失 → 返回 ""。
+        time_note = self._check_photo_time(r.clean)
+
         # 3. 从累积缓冲扫描保存目录（如 /emmc/PIC/20260812_104009_9606/）。
         #    不能依赖 Save Photo Successful 行的捕获组——板端打印路径本身会分块截断；
         #    等 Capture completed successfully. 后整条路径已在 r.clean 中拼接完整，
         #    按 /emmc/PIC/<时间戳>/ 目录结构扫描才可靠。
-        import re
         m2 = re.search(rf"{re.escape(commands._PIC_DIR)}/[^\s/]+/", r.clean)
         save_dir = m2.group(0).rstrip("/") if m2 else ""
         msg_base = f"拍照成功，保存到 {save_dir}"
@@ -156,13 +161,14 @@ class PhotoModule(TestModule):
         #    不做 JPEG 头/大小校验；存盘路径仅作落盘证据展示。
         if not ftp_download:
             msg = f"拍照成功，保存到 {save_dir}" if save_dir else "拍照成功（未扫到存盘路径）"
-            return self._mk(name, "PASS", msg, r.clean[-200:], timer)
+            return self._mk(name, "PASS", msg, r.clean[-200:], timer, extra=time_note)
 
         # 5. FTP 下载验证（辅助；FTP 在拍照后大概率崩，强制重连）
         from .ftp import ensure_ftp
         ftp2 = ensure_ftp(ctx, console, force=True)
         if ftp2 is None or not save_dir:
-            return self._mk(name, "PASS", f"{msg_base}（FTP 验证跳过）", r.clean[-200:], timer)
+            return self._mk(name, "PASS", f"{msg_base}（FTP 验证跳过）", r.clean[-200:], timer,
+                            extra=time_note)
 
         new_dir = save_dir.rsplit("/", 1)[-1]
         jpgs = self._list_jpgs(ftp2, save_dir)
@@ -171,7 +177,8 @@ class PhotoModule(TestModule):
             time.sleep(1.5)
             jpgs = self._list_jpgs(ftp2, save_dir)
         if not jpgs:
-            return self._mk(name, "PASS", f"{msg_base}（未列出 jpg 辅助验证）", r.clean[-200:], timer)
+            return self._mk(name, "PASS", f"{msg_base}（未列出 jpg 辅助验证）", r.clean[-200:], timer,
+                            extra=time_note)
 
         # 下载整个时间戳目录下的全部 jpg（不只第一张）。
         # 本地建子目录 {mode}_{new_dir}/：mode 为 PhotoParams.key（无空格，如 single-12m），
@@ -199,18 +206,20 @@ class PhotoModule(TestModule):
 
         if not downloaded and verify_failed is None:
             # 一张都没下载成功 → 辅助降级 PASS（保持现状「下载验证失败」语义）
-            return self._mk(name, "PASS", f"{msg_base}（下载验证失败）", r.clean[-200:], timer)
+            return self._mk(name, "PASS", f"{msg_base}（下载验证失败）", r.clean[-200:], timer,
+                            extra=time_note)
 
         if verify_failed is not None:
             # 存在已下载但校验失败的图片 → FAIL（与现状单张语义一致）
             jpg, vmsg = verify_failed
             return self._mk(name, "FAIL", f"{vmsg} | {msg_base} | {jpg} 校验失败",
-                            f"含 {len(jpgs)} 张图片，已下载 {len(downloaded)} 张", timer)
+                            f"含 {len(jpgs)} 张图片，已下载 {len(downloaded)} 张", timer,
+                            extra=time_note)
 
         # 全部下载成功且校验通过 → PASS，message 含本地目录便于用户找到照片
         msg = (f"全部 {len(downloaded)} 张图片校验通过 | {msg_base} | "
                f"已下载到 {dl_dir}/")
-        return self._mk(name, "PASS", msg, f"含 {len(jpgs)} 张图片", timer)
+        return self._mk(name, "PASS", msg, f"含 {len(jpgs)} 张图片", timer, extra=time_note)
 
     def _list_pic_dirs(self, ftp):
         """列 /emmc/PIC 下的时间戳目录（仅目录名）。"""
@@ -275,7 +284,46 @@ class PhotoModule(TestModule):
             return False, f"JPEG 头校验失败 {head!r}（{_KIND_LABELS[kind]}）"
         return True, f"JPEG OK {size//1024}KB（{_KIND_LABELS[kind]}）"
 
-    def _mk(self, name, status, msg, detail, timer):
+    def _check_photo_time(self, clean: str) -> str:
+        """从本次拍照输出解析固件时间戳/帧计数并判断耗时是否异常。
+
+        只观测、不改判据（Q4）——异常仅作为额外 detail 行(带 ⚠)返回，
+        **不影响 photo 的 PASS/FAIL**。开关关闭 / 关键字缺失 → 返回 ""（仅 warn 留痕）。
+
+        Returns:
+            要追加到 detail 的一行（正常 `拍照耗时: …` / 异常 `⚠ 耗时异常: …`）；
+            不适用时返回 ""。
+        """
+        if not self.config.get("photo_time_check", commands.PHOTO_TIME_CHECK_DEFAULT):
+            return ""
+        factor = float(self.config.get("photo_time_factor", commands.PHOTO_TIME_FACTOR_DEFAULT))
+        frame_ms = float(self.config.get("photo_frame_ms", commands.PHOTO_FRAME_MS_DEFAULT))
+
+        # sysOut 起点 / 收敛帧数 / 主图张数 本窗各恒 1 条 → search；
+        # 编码完成时间恒取**末条**缩略图那条（缩略图 N=1）→ findall 取最后一个
+        # （否则单主图模式会误取主图那条，见需求 §3.4-④）。正则均来自
+        # drivers/photo_commands.py（ADR-011，业务层不内联协议串）。
+        m_strm = re.search(commands.PHOTO_STRM_ON_RE, clean)
+        m_conv = re.search(commands.PHOTO_SNAP_CONV_RE, clean)
+        m_num = re.search(commands.PHOTO_FRAME_TOTAL_RE, clean)
+        m_encs = re.findall(commands.PHOTO_ENC_DONE_RE, clean)
+        if not (m_strm and m_conv and m_num and m_encs):
+            logger.warn(f"  拍照时间检测：关键字缺失，跳过（strmOn={bool(m_strm)} "
+                        f"conv={bool(m_conv)} num={bool(m_num)} encDone={len(m_encs)}）")
+            return ""
+        strm_on = int(m_strm.group(1))
+        conv = int(m_conv.group(1))
+        frame_n = int(m_num.group(1))
+        enc_done = int(m_encs[-1])                                  # 末条编码完成时间
+        actual_us = enc_done - strm_on
+        theory_us = (conv + frame_n) * factor * frame_ms * 1000
+        ratio = actual_us / theory_us if theory_us else 0.0
+        note = f"拍照耗时 {actual_us/1000:.1f}ms / 理论 {theory_us/1000:.1f}ms (比值 {ratio:.2f})"
+        return ("⚠ 耗时异常: " + note) if actual_us > theory_us else ("拍照耗时: " + note)
+
+    def _mk(self, name, status, msg, detail, timer, extra=""):
+        if extra:
+            detail = "\n".join(x for x in (detail, extra) if x)
         res = TestResult(name=name, module="photo", status=status,
                          message=msg, detail=detail, elapsed_ms=timer.elapsed_ms())
         return res
