@@ -22,6 +22,7 @@
 | string_hit_monitor | 订阅串口原始数据，检测配置选定的关键字符串 | 命中收集（不判 FAIL） | 随 video/rtmp 运行（ADR-014） |
 | preview_manager | RTMP 画面观察（ffplay 单例），生命周期归 Scenario | is_running() | prepare.preview_start 启动，不作 task（ADR-010） |
 | utest（模块组） | 跑一个固件 utest testcase，取框架 result 行 + per-case 业务关键串叠加判据 | result 行 PASSED + 业务串齐全 | 独立 `utest` 场景（ADR-012），8 个 `utest_<case>` task，不作 normal task |
+| aon_capture | AON 双串口采集 + 存活判据 + uart0 定时上行：listener 跨 chunk 匹配两条配置判据串（超时判死机）；ADR-025 起可按配置每 `interval_s` 向 uart0 发 `memtrace`（不等回显、不作判据） | 采集期内两通道均未超时 → PASS；任一通道超时未命中 → FAIL（ADR-024） | 仅 `aon` 场景（ADR-023/024/025） |
 | power_switch | 上下电控制能力（断电/上电/重启），被动接口 | 上电帧回 `A0 01 01 A2` | driver 能力，不作 task；由独立模块 import 调用（ADR-015，已实施·真机通过） |
 | board_health_monitor | Scenario 生命周期级 EVB 健康监测，只观察判定、输出 HealthEvent | HEALTHY/SUSPECTED/UNRESPONSIVE 状态机 | application 服务，不作 task；挂 prepare.health_monitor_start（ADR-016，已实施） |
 | recovery_coordinator | 消费健康状态，决策恢复策略、协调恢复流程 | 状态机 IDLE→…→HEALTHY | application 服务，不作 task；只认 RecoveryBackend 统一接口（ADR-016，已实施） |
@@ -155,6 +156,16 @@
 - **协议**：命令/判据/超时映射唯一来源在 `ATS/drivers/utest/`（`_common.py` 公共 + `<case>_commands.py` 每 case 的 TESTCASE/BUSINESS_RES），业务只 import 引用（ADR-011）。
 - **结构**：`modules/utest/base.py` 收敛叠加判据模板（`UtestCaseModule`），8 个子类（`utest_efuse`/`utest_filesystem`/`utest_i2c`/`utest_imu`/`utest_pvt_auto`/`utest_pvt`/`utest_flash_xip_speed`/`utest_flash_read`）只设 testcase + business_res 常量；`qspi_test` 本期不建模块（D6），超时映射保留。
 - **Lifecycle**：一次动作 = `exec_sync(utest_run <name>)` 跑一个 testcase，8 项由 scenario 驱动。FAILED/ERROR/SKIPPED 的 result 行确切格式暂无实测样本，状态枚举已预留接口，未知状态走 `_error` 兜底。
+
+## aon_capture（ADR-023 / ADR-024 / ADR-025，AON 双串口采集 + 存活判据 + uart0 定时上行）
+
+- **Responsibility**：在 AON 场景中按 `capture_duration` 等待/保活，并通过 listener 订阅 `uart0`（`ctx.console`）/`uart2`（`ctx.aon_uart2`）原始 RX，跨 chunk 匹配配置的存活判据串；**超过配置时间未命中 → 判该串口死机（FAIL）**（ADR-024）。ADR-025：采集循环内按 `memtrace.interval_s` 到期向 uart0 发 `memtrace.command`（默认 `memtrace`）。
+- **Input**：`capture_duration`、`liveness.*`（`startup_grace_s` / `timeout_s` / `uart0_pattern` / `uart2_pattern`）、`memtrace.*`（`enabled` / `interval_s` / `command` / `first_delay_s`）——均 `config/modules/aon.yaml`（判据串/命令/超时**配置化、不写死**）。`liveness` 未配置 → 退化为纯保活到点 PASS；`memtrace` 未配置/`enabled: false` → 不发。
+- **Output**：到点两通道均未超时 → PASS（detail 含两通道命中次数 + memtrace 发送次数）；任一通道超过 `timeout_s` 未命中（从 `startup_grace_s` 起算）→ 立即 FAIL（message 含通道/超时/判据串片段）；`memtrace` 发送异常仅 warn（不改变 FAIL 判定）。`uart0.log` 出现 `TX> <command>` 行（`send_raw` 自动记 TX）。
+- **Dependency**：`ctx.console`、`ctx.aon_uart2`（`aon_dual_serial_init` 已打开）；`uart2` 无主动发送。
+- **Forbidden Dependency**：不感知场景类型；不写 for 循环遍历场景/模块；不调用 `exec_sync`/`exec_async`（不引入哨兵/expect；不用回显作判据）；不向 uart2 发任何字节；listener 回调不做 IO/阻塞（ADR-016），定时发送在等待循环内而非 listener 回调中；不新建线程/调度器；**判据串与 memtrace 命令不得内联进代码**（放 `modules/aon.yaml`，ADR-024/025 对 ADR-011 的显式例外）。
+- **关键约束**：匹配必须**跨 chunk 拼接**（真机两串均出现跨 chunk 切行，见 [test_report_20261225_AON双串口基线观测.md](../04_testing/test_report_20261225_AON双串口基线观测.md)）；pattern 按字面串匹配（`re.escape`，括号不是正则）。首次命中前约 23.6s 静默 → 需 `startup_grace_s` 防误判。
+- **Lifecycle**：仅 `aon` 场景 task；teardown/结束时移除两 listener；`uart2` 始终零 TX；`memtrace` 仅 `enabled: true` 时在采集期发送（默认 30s 间隔）。
 
 ## power_switch（ADR-015，上下电控制 driver 能力）
 

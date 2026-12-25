@@ -30,8 +30,47 @@ scenario:
 - `task.override`：经 Runner `params` 合并进模块 `self.config`，覆盖模块默认参数（如 `override: {bitrate: 18000000}`）。
 - `loop`：整轮循环（count 次数 / duration 时长 / 都缺省=无限）。
 - `preview.enabled`：是否启动 RTMP 画面观察窗口（ADR-010），生命周期跨整个 Scenario（含 loop 多轮），不随单次 rtmp task 重启。
-- `prepare`/`cleanup` 内置动作：serial_init、wifi_connect、preclean、ftp_ready、preview_start、stop_stream、close_serial、preview_stop、power_switch_init、power_switch_close、health_monitor_start、health_monitor_stop。
+- `prepare`/`cleanup` 内置动作：serial_init、wifi_connect、preclean、ftp_ready、preview_start、stop_stream、close_serial、preview_stop、power_switch_init、power_switch_close、health_monitor_start、health_monitor_stop、aon_dual_serial_init、aon_dual_serial_close。
 - `detect_strings`（ADR-014）：video/rtmp 的 modules yaml 字段，值为 `drivers/detect_strings.py` 里 `DetectString.key` 的列表（如 `[tt_error]`）；未配置/空则不检测，正则本体不进 yaml。
+
+**`aon` 环境绑定（ADR-023，`config/aon.yaml`，AON 场景专属）**：
+
+```yaml
+uart0:
+  port: "COM23"        # Windows COMx / Linux /dev/ttyUSBx（显式端口，不支持 auto）
+  baudrate: 2000000
+uart2:
+  port: "COM22"
+  baudrate: 2000000
+power_switch:
+  enabled: false       # AON 专属开关；本次不启用（复用 system.yaml 的 port/baudrate/reboot_delay）
+```
+
+- 只由 `aon_dual_serial_init` 读取；其它场景零影响。`uart0` = `ctx.console`、`uart2` = `ctx.aon_uart2`；AON 日志为 `uart0.log` + `uart2.log`。
+- 场景 `config/scenarios/aon.yaml`：`prepare` 含 `aon_dual_serial_init` + `power_switch_init`，`cleanup` 含 `power_switch_close` + `aon_dual_serial_close`，`tasks` 含 `- module: aon_capture`（采集；ADR-025 起可经 `memtrace` 配置定时向 uart0 发命令）。不声明 `serial_init`/`close_serial`。
+- 配置校验 fail-closed：两端口必填、非空、不得相同；打开失败即 `ScenarioError`；`aon_dual_serial_init` 仍零 TX（不做探测/自检）。
+- `power_switch.enabled: false` 时即使 `system.yaml` 的 `power_switch.enabled: true` 也不探测（AON 侧开关优先）；启用时复用 ADR-015，候选端口排除 uart0/uart2。
+
+**`aon` 采集模块参数（ADR-023 / ADR-024 / ADR-025，`config/modules/aon.yaml`）**：
+
+```yaml
+capture_duration: 60          # 采集总时长（秒）
+liveness:                     # 存活判据（ADR-024；未配置则退化为 ADR-023 纯保活）
+  startup_grace_s: 30         # 起始静默容忍（秒），期间不判超时
+  timeout_s: 10               # 上次命中后超过该秒数未再命中 → 判该串口死机
+  uart0_pattern: "Capture completed successfully."                 # 字面串（非正则）
+  uart2_pattern: "AON send cmd: ch2=0xa5c00401 (cmd=4 param=1)"     # 字面串（括号按字面）
+memtrace:                     # uart0 定时上行（ADR-025；缺省/未配置 → 不发，保持零 TX）
+  enabled: true               # 是否启用定时发送
+  interval_s: 30              # 发送间隔（秒）
+  command: "memtrace"         # 发送内容（字面串；TODO-CONFIRM 拼写）
+  first_delay_s: 0            # 首次发送延时（0=模块开始即发一次，之后每 interval_s）
+```
+
+- 判据串与超时**配置化**（用户 2026-12-25 要求可更换；ADR-024 为 ADR-011 的显式例外）；pattern 按字面串匹配。
+- 任一通道超 `timeout_s` 未命中 → `aon_capture` FAIL（message 含通道/超时/判据串片段）；到 `capture_duration` 两通道均未超时 → PASS。
+- `memtrace`（ADR-025）：采集期到期用 `send_raw` 向 uart0（`ctx.console`）发 `command + "\n"`，记 TX 入 `uart0.log`；**不等回显、不作判据**；uart2 仍零 TX；`enabled: false`/缺省 → 不发。
+- 基线观测（`logs/aon/20261225/20261225_155825`，见 [test_report_20261225_AON双串口基线观测.md](../04_testing/test_report_20261225_AON双串口基线观测.md)）：命中周期≈3s、首命中≈23.6s、两串均出现跨 chunk 切行。
 
 **`power_switch` 段（ADR-015，system.yaml，与 `serial` 同级）**：
 
@@ -99,7 +138,8 @@ python3 -m ATS.main --power-stress         # ⚠️ 实现文件 ATS/tools/power
 
 ## 4. 文件格式
 
-- **串口日志**：`serial.log`，每字节带毫秒时间戳，含 ANSI 原始字节（目录由 `logger.init_logger(log_root)` 决定，`log_root` 由 main.py 按「场景/日期」拼好）。
+- **串口日志**：`serial.log`，每字节带毫秒时间戳，含 ANSI 原始字节（目录由 `logger.init_logger(log_root)` 决定，`log_root` 由 main.py 按「场景/日期」拼好）；非 AON 场景（默认）。
+- **AON 双串口日志（ADR-023）**：AON 场景为 `uart0.log` + `uart2.log`（每串口各一文件，格式与 `serial.log` 一致，毫秒时间戳 + 原始 ANSI）；非 AON 场景不产生这两个文件，仍写 `serial.log`。
 - **上下电控制器日志**：`power_switch.log`（ADR-015），控制器通信 4 字节二进制帧的独立留痕（`[HH:MM:SS.mmm] TX>/RX< A0 01 03 A4`，hex 大写），与 `serial.log` 分离；**懒加载**，`power_switch.enabled=false` 或未走 power 路径时不产生该文件。
 - **报告**：`result.json`（机器可读）+ `junit.xml`（CI）+ `report.html`（人读）。
 - **输出目录**（场景/日期/运行时间戳三级分层，date=`%Y%m%d`，run_ts=`%Y%m%d_%H%M%S`）：

@@ -15,6 +15,7 @@
 import os
 import sys
 import datetime as _dt
+import threading
 
 _RUN_TS = None          # 本次运行时间戳（目录名）
 _LOG_DIR = None         # 本次运行日志目录
@@ -24,6 +25,19 @@ _PWR_FP = None          # power_switch.log 文件句柄（懒加载，首次写�
 _RECOVERY_FP = None     # recovery.log 文件句柄（懒加载，恢复控制流独立留痕）
 _UPLOAD_FP = None       # upload.log 文件句柄（懒加载，上传控制流独立留痕，ADR-017）
 _VERBOSE = False        # 详细模式
+
+# 串口日志多通道（ADR-023）：channel -> 文件句柄。
+# "serial" → serial.log（init_logger 即打开，逐字不变）；"uart0"/"uart2" → 同名 .log（懒加载，
+# 首次写入才创建，非 AON 场景不产生这些文件）。
+_CHANNEL_FPS = {}
+_CHANNEL_LOCK = threading.Lock()
+
+
+def _channel_filename(channel: str) -> str:
+    channel = channel or "serial"
+    if channel == "serial":
+        return "serial.log"
+    return f"{channel}.log"
 
 
 def _enable_windows_vt():
@@ -80,35 +94,63 @@ def init_logger(log_root: str, verbose: bool = False) -> str:
 
 def _open_files():
     global _SERIAL_FP, _RUN_FP
+    for fp in _CHANNEL_FPS.values():
+        try:
+            fp.close()
+        except Exception:
+            pass
+    _CHANNEL_FPS.clear()
     _SERIAL_FP = open(os.path.join(_LOG_DIR, "serial.log"), "w", encoding="utf-8", errors="replace")
+    _CHANNEL_FPS["serial"] = _SERIAL_FP
     _RUN_FP = open(os.path.join(_LOG_DIR, "run.log"), "w", encoding="utf-8", errors="replace")
 
 
-def log_serial(direction: str, data: str):
+def _channel_fp(channel: str):
+    """取（或懒加载打开）某串口日志通道的文件句柄。"""
+    channel = channel or "serial"
+    fp = _CHANNEL_FPS.get(channel)
+    if fp is not None:
+        return fp
+    if _LOG_DIR is None or "serial" not in _CHANNEL_FPS:
+        # 未初始化或已 close_run_logs()：不再懒加载新通道（不产生空文件）
+        return None
+    with _CHANNEL_LOCK:
+        fp = _CHANNEL_FPS.get(channel)
+        if fp is None:
+            fp = open(os.path.join(_LOG_DIR, _channel_filename(channel)), "w",
+                      encoding="utf-8", errors="replace")
+            _CHANNEL_FPS[channel] = fp
+    return fp
+
+
+def log_serial(direction: str, data: str, channel: str = "serial"):
     """写一行串口日志。
 
     Args:
         direction: ``"TX>"``（发送）或 ``"RX<"``（接收）。
         data: 本次收发的文本（可含多行，已按需拼接）。
+        channel: 日志通道（ADR-023）：默认 ``"serial"`` → ``serial.log``（逐字不变）；
+            ``"uart0"``/``"uart2"`` → ``uart0.log``/``uart2.log``（懒加载）。
     """
-    if _SERIAL_FP is None:
+    fp = _channel_fp(channel)
+    if fp is None:
         return
     ts = _now()
     # data 可能多行，每行都加前缀，便于对齐阅读
     for line in data.splitlines() or [""]:
-        _SERIAL_FP.write(f"[{ts}] {direction} {line}\n")
-    _SERIAL_FP.flush()
+        fp.write(f"[{ts}] {direction} {line}\n")
+    fp.flush()
 
 
-def log_serial_raw(direction: str, data: bytes):
+def log_serial_raw(direction: str, data: bytes, channel: str = "serial"):
     """写串口原始字节（解码失败时用 repr 保底，绝不丢字节）。"""
-    if _SERIAL_FP is None:
+    if _channel_fp(channel) is None:
         return
     try:
         text = data.decode("utf-8", errors="replace")
     except Exception:
         text = repr(data)
-    log_serial(direction, text)
+    log_serial(direction, text, channel=channel)
 
 
 def log_power_switch(direction: str, data: str):
@@ -227,15 +269,20 @@ def result_line(status: str, name: str, elapsed_ms: int, msg: str = ""):
 
 
 def close_run_logs():
-    """关闭常规日志文件（serial/run/power_switch/recovery），**保留 upload 通道**。
+    """关闭常规日志文件（serial/run/power_switch/recovery + AON 串口通道），**保留 upload 通道**。
 
     ADR-017：上传发生在常规日志 close 之后（协议 §2 先落盘再算摘要），但 upload.log
-    仍需要在后续上传阶段可写。故拆两段：本函数关常规四日志，``close()`` 最后关 upload。
+    仍需要在后续上传阶段可写。故拆两段：本函数关常规日志，``close()`` 最后关 upload。
     """
     global _SERIAL_FP, _RUN_FP, _PWR_FP, _RECOVERY_FP
-    if _SERIAL_FP:
-        _SERIAL_FP.close()
-        _SERIAL_FP = None
+    with _CHANNEL_LOCK:
+        for fp in _CHANNEL_FPS.values():
+            try:
+                fp.close()
+            except Exception:
+                pass
+        _CHANNEL_FPS.clear()
+    _SERIAL_FP = None
     if _RUN_FP:
         _RUN_FP.close()
         _RUN_FP = None

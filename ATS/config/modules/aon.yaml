@@ -1,0 +1,12 @@
+# AON 采集模块参数（ADR-023 / ADR-024 / ADR-025）
+capture_duration: 60          # 采集总时长（秒）
+liveness:                     # 存活判据（ADR-024；缺省/判据串空 → 退化为 ADR-023 纯保活）
+  startup_grace_s: 30         # 起始静默容忍（秒，从模块开始起算），期间不判超时；TODO-CONFIRM
+  timeout_s: 10               # 上次命中后超过该秒数未再命中 → 判该串口死机；TODO-CONFIRM
+  uart0_pattern: "Capture completed successfully."                   # 字面串（非正则）
+  uart2_pattern: "AON send cmd: ch2=0xa5c00401 (cmd=4 param=1)"     # 字面串（括号按字面）
+memtrace:                     # uart0 定时上行（ADR-025；缺省/未配置 → 不发，保持零 TX 路径）
+  enabled: true               # 是否定时发送；false 或不写本段 → 不发
+  interval_s: 30              # 发送间隔（秒）；TODO-CONFIRM
+  command: "memtrace"         # 发送内容（字面串；TODO-CONFIRM memtrace vs mentrace）
+  first_delay_s: 0            # 首次发送相对模块开始的延时（0=立即发一次，之后每 interval_s）

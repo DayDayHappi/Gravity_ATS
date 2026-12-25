@@ -16,6 +16,26 @@ PC 脚本 ──发送命令──> EVB (msh shell)
 - 常驻读线程持续采集串口字节 → 写 `serial.log` + 喂环形缓冲（每 chunk 打单调递增序号，
   命令响应按「序号游标」定位增量，见 BUG-005）。
 
+## 1.5 AON 双串口数据流（ADR-023，已实施）
+
+```
+启动（--scenario aon）
+  → 读 config/aon.yaml（uart0/uart2 端口，均 2000000；power_switch.enabled=false）
+  → prepare: aon_dual_serial_init（只 open 两串口，零 TX） + power_switch_init（AON 开关关 → 不探测）
+        uart0 → SerialConsole(log_channel="uart0") → ctx.console（ADR-025：采集期定时 TX memtrace）
+        uart2 → SerialConsole(log_channel="uart2") → ctx.aon_uart2（仅采集，零 TX）
+  → tasks: aon_capture（按 duration 保活采集；ADR-024：listener 跨 chunk 匹配 liveness 判据串，超时未命中 → FAIL；ADR-025：到期向 uart0 send_raw memtrace）
+  → cleanup: power_switch_close → aon_dual_serial_close（幂等关两串口）
+  → 日志：uart0.log（uart0，含 TX memtrace）+ uart2.log（uart2，纯 RX）
+```
+
+- 复用 `SerialConsole`（新增可选 `log_channel`）；不新增第二套串口协议栈。
+- 非 AON 场景仍只写 `serial.log`、不产生 `uart0.log`/`uart2.log`；不触碰现有 `serial_init`/模块/其它场景。
+- `power_switch` 能力已接线，`aon.yaml` 的 `enabled: false` 时不探测；启用时复用 ADR-015 且候选排除 uart0/uart2。
+- 存活判据流（ADR-024）：`SerialConsole` 读线程 → listener 回调（跨 chunk 拼接 + 字面匹配）→ 更新各通道 `last_hit` → `aon_capture` 等待循环超时检查 → FAIL/PASS。
+- uart0 定时上行流（ADR-025）：`aon_capture` 等待循环到期（`interval_s`，默认 30s）→ `ctx.console.send_raw("<memtrace>\n")` → 记 `TX> ` 入 `uart0.log`（不等回显、不作判据；uart2 不参与；缺省/`enabled:false` 不发）。
+- 口径修订：ADR-023/024 的「零 TX」修订为「init 零 TX + 采集期唯一允许的 uart0 定时 `memtrace`」。
+
 ## 2. 文件产物流（拍照 / 录像）
 
 ```

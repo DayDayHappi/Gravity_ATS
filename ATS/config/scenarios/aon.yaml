@@ -1,0 +1,15 @@
+# AON 场景流程（ADR-023）：双串口同开 + 双日志；本次全程零 TX（只打开 + 读线程采集）
+# 环境绑定（端口/波特率/power_switch 开关）在 config/aon.yaml
+scenario:
+  name: aon
+  preview:
+    enabled: false
+  prepare:
+    - aon_dual_serial_init
+    - power_switch_init      # 能力接线预留；aon.yaml enabled=false 时跳过探测
+  tasks:
+    - module: aon_capture
+      duration: 60000           # 采集时长（可由 modules/aon.yaml 覆盖）；不发任何串口命令
+  cleanup:
+    - power_switch_close
+    - aon_dual_serial_close

@@ -24,6 +24,9 @@ class Context:
     # wifi_ssid:     str     实际连接的 SSID
     # skip_wifi:     bool    WiFi 已交互连上，跳过 wifi 用例
     # console:       SerialConsole  串口控制台（由 runner 注入）
+    # aon_uart2:     SerialConsole  AON 第二串口（仅采集，ADR-023；uart0 为 ctx.console）
+    # aon_power_switch_enabled: bool  AON 侧 power_switch 开关（覆盖 system.yaml；ADR-023）
+    # aon_uart2_port: str   AON uart2 端口（power_switch 候选排除用，ADR-023）
     # config_dir:    str    配置目录锚点（ScenarioManager 透传，frozen 下为 exe 同级 config/）
     # power_switch:  PowerSwitch  串口上下电控制器（ADR-015，prepare 探测）
     # board_health_monitor:  BoardHealthMonitor（ADR-016，prepare 启动）

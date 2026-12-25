@@ -1,0 +1,9 @@
+# AON 双串口环境绑定（ADR-023）
+uart0:
+  port: "COM14"        # Windows COMx / Linux /dev/ttyUSBx；显式端口，不支持 auto
+  baudrate: 2000000
+uart2:
+  port: "COM13"
+  baudrate: 2000000
+power_switch:
+  enabled: false       # AON 专属开关（本次不启用；启用时复用 system.yaml power_switch 硬件参数）

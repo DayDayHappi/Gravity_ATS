@@ -33,6 +33,72 @@ class ScenarioError(Exception):
 # prepare 动作
 # ---------------------------------------------------------------------------
 
+@prepare_action("aon_dual_serial_init")
+def _action_aon_dual_serial_init(ctx, system_cfg):
+    """AON 双串口初始化（ADR-023）：同时打开 uart0/uart2，**零 TX**（不发任何命令）。
+
+    - 读取 ``config/aon.yaml``（显式端口/波特率，power_switch 开关）。
+    - 构造两个 ``SerialConsole``：uart0 ``log_channel="uart0"`` → ``ctx.console``；
+      uart2 ``log_channel="uart2"`` → ``ctx.aon_uart2``。只 ``open()``（不探测/不等就绪/不自检）。
+    - 失败（配置错/打开失败）→ 关闭已打开者并抛 ``ScenarioError``（fail-closed）。
+    """
+    from .config import load_aon_config, ConfigError
+
+    config_dir = getattr(ctx, "config_dir", None) or CONFIG_DIR
+    try:
+        aon_cfg = load_aon_config(config_dir)
+    except ConfigError as e:
+        raise ScenarioError(f"aon.yaml 配置错误: {e}")
+
+    u0 = aon_cfg["uart0"]
+    u2 = aon_cfg["uart2"]
+    port0, baud0 = u0["port"].strip(), int(u0["baudrate"])
+    port2, baud2 = u2["port"].strip(), int(u2["baudrate"])
+    sys_ser = (system_cfg or {}).get("serial", {}) or {}
+    timeout = sys_ser.get("timeout", 2.0)
+
+    opened = []
+    try:
+        c0 = SerialConsole(port=port0, baudrate=baud0, timeout=timeout,
+                           log_channel="uart0")
+        c0.open()
+        opened.append(c0)
+        c2 = SerialConsole(port=port2, baudrate=baud2, timeout=timeout,
+                           log_channel="uart2")
+        c2.open()
+        opened.append(c2)
+    except (SerialError, ScenarioError) as e:
+        for c in opened:
+            try:
+                c.close()
+            except Exception:
+                pass
+        raise ScenarioError(f"AON 双串口打开失败: {e}")
+
+    ctx.console = c0
+    ctx.aon_uart2 = c2
+    ctx.aon_uart2_port = port2
+    ps_cfg = aon_cfg.get("power_switch") or {}
+    ctx.aon_power_switch_enabled = bool(ps_cfg.get("enabled", False))
+    logger.info(f"AON 双串口已打开（零 TX）: uart0={port0}@{baud0}, "
+                f"uart2={port2}@{baud2}, power_switch.enabled={ctx.aon_power_switch_enabled}")
+
+
+@cleanup_action("aon_dual_serial_close")
+def _action_aon_dual_serial_close(ctx, system_cfg):
+    """关闭 AON 双串口（幂等，ADR-023）。"""
+    for key in ("aon_uart2", "console"):
+        c = getattr(ctx, key, None)
+        if c is not None:
+            try:
+                c.close()
+            except Exception as e:
+                logger.warn(f"aon_dual_serial_close: 关闭 {key} 异常(可忽略): {e}")
+            setattr(ctx, key, None)
+    ctx.aon_uart2_port = None
+    ctx.aon_power_switch_enabled = None
+
+
 @prepare_action("serial_init")
 def _action_serial_init(ctx, system_cfg):
     """串口探测 + 打开 + 就绪 + 自检，console 存入 ctx.console。
@@ -273,6 +339,11 @@ def _action_power_switch_init(ctx, system_cfg):
 
     ps_cfg = system_cfg.get("power_switch", {}) or {}
     enabled = bool(ps_cfg.get("enabled", False))
+    # AON 专属开关（ADR-023）：AON 场景下以 config/aon.yaml 的 power_switch.enabled 为准，
+    # 覆盖 system.yaml（system 默认 true 时 AON 也不误探测）；非 AON 场景零影响。
+    aon_sw = getattr(ctx, "aon_power_switch_enabled", None)
+    if aon_sw is not None:
+        enabled = bool(aon_sw)
 
     # 是否 recovery 必需（fail-closed）
     rc_cfg = getattr(ctx, "recovery", None) or {}
@@ -304,6 +375,10 @@ def _action_power_switch_init(ctx, system_cfg):
         console_port = getattr(getattr(ctx, "console", None), "port", None)
         if console_port and console_port not in exclude:
             exclude.append(console_port)
+        # AON 双串口（ADR-023）：启用时排除 uart2（uart0 即 ctx.console.port 已排除）
+        aon_uart2_port = getattr(ctx, "aon_uart2_port", None)
+        if aon_uart2_port and aon_uart2_port not in exclude:
+            exclude.append(aon_uart2_port)
         candidates = [p for p in _accessible_ports() if p not in exclude]
         if not candidates:
             if required:
@@ -943,6 +1018,18 @@ class ScenarioManager:
                     raise ScenarioError(
                         f"配置错误：health_monitor_stop 必须在 {later} 之前（避免 cleanup 被误判为死机）"
                     )
+
+        # AON 双串口契约（ADR-023）：声明 aon_dual_serial_init 则 cleanup 必含 aon_dual_serial_close；
+        # AON 场景声明 power_switch_init 时 cleanup 需 power_switch_close。
+        if "aon_dual_serial_init" in prepare:
+            if "aon_dual_serial_close" not in cleanup:
+                raise ScenarioError(
+                    "配置错误：声明 aon_dual_serial_init 但 cleanup 缺 aon_dual_serial_close"
+                )
+            if "power_switch_init" in prepare and "power_switch_close" not in cleanup:
+                raise ScenarioError(
+                    "配置错误：AON 声明 power_switch_init 但 cleanup 缺 power_switch_close"
+                )
 
     def _run_action(self, action: str, ctx: Context, kind: str):
         registry = PREPARE_ACTIONS if kind == "prepare" else CLEANUP_ACTIONS

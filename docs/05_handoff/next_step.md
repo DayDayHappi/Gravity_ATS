@@ -2,6 +2,63 @@
 
 > 只保留未完成任务，按优先级。
 
+## ✅ 已实施·真机通过 — AON uart0 定时发送 memtrace（ADR-025）
+
+**状态**：✅ **已实施**（Code Agent，devlog `20261225_1648`；Document Agent 复核）**+ 真机验证通过**（用户 2026-12-25 确认）。`config/modules/aon.yaml` 增 `memtrace.{enabled:true, interval_s:30, command:"memtrace", first_delay_s:0}`；`aon_capture.py` 增 `_MemtraceScheduler`（模块内定时、不新建线程；`_monitor` 与退化 `_wait` 两循环接入）到期 `uart0_console.send_raw(f"{command}\n")`（仅 uart0，自动记 `TX>` 入 `uart0.log`）；发送异常仅 warn 不 FAIL（不作判据）；非法配置 ERROR；PASS/FAIL detail 追加「memtrace 发送 N 次」；`aon_commands.py` 加缺省常量 `AON_MEMTRACE_*`。离线 41 测 OK。
+**真机证据**（[test_report_20261225_AON定时memtrace与长跑验证.md](../04_testing/test_report_20261225_AON定时memtrace与长跑验证.md)）：
+- 60s 短跑 `20261225_164951`：`TX> memtrace`×2（间隔 30.06s）、uart2 TX=0、PASS（uart0 命中 19 / uart2 命中 18）。
+- 2611s 长跑 `20261225_165153`：memtrace 88 次（29.92~30.05s）、uart2 TX=0；17:35:18 固件 jpegenc 线程 `RV_Backtrace` 崩溃 → 17:35:25 liveness 判超时 FAIL（10.1s 未命中，累计 818 命中）→ 定时发送与存活判据均按设计工作。
+
+**需求（用户 2026-12-25）**：在 AON 采集基础上增加定时任务——**每隔 30s 向 uart0 发送一次 `memtrace`**；命令/间隔/开关**配置化不写死**（`config/modules/aon.yaml`）。
+
+**决策**：[ADR-025](../02_design/decision_record/ADR-025-AON定时发送memtrace.md)（Accepted·已实施·真机通过）。
+**任务单**：[code_task_aon_memtrace.md](../03_development/archive/code_task_aon_memtrace.md)。
+**devlog**：[20261225_1648_aon_memtrace定时发送.md](../03_development/devlog/20261225_1648_aon_memtrace定时发送.md)。
+
+**遗留（未阻塞，不影响已验证功能）**：命令拼写默认 `memtrace`（旧占位 `mentrace` 保留常量，改只动 yaml）；`first_delay_s: 0` 已真机验证；间隔 30s 已真机验证；不等回显/不作判据。
+
+---
+
+## ✅ 已实施·真机通过 — AON 存活判据（ADR-024）
+
+**状态**：✅ **已实施**（Code Agent，devlog `20261225_1629`；Document Agent 复核）。`config/modules/aon.yaml` 增 `liveness.*`；`aon_capture` 重写（`_ChannelWatch` listener 跨 chunk 字面匹配 + `_monitor` 超时立即 FAIL + finally/teardown 移除）；`liveness` 缺省退化纯保活；数组 31 测 OK、`discover` 227 仅 1 既有基线失败（x0_cam photo 6≠8）；真机 `logs/aon/20261225/20261225_163035` PASS（uart0 命中 20 / uart2 命中 19）。**口径**：ADR-024 原「零 TX」，ADR-025 起修订为「init 零 TX + 采集期定时 uart0 memtrace」。
+
+**需求（用户 2026-12-25）**：AON 采集期间持续检测两个串口的判据串，**超过配置时间未收到 → 判定死机**；两条判据语句**不写死、放配置文件**：
+- uart0：`Capture completed successfully.`
+- uart2：`AON send cmd: ch2=0xa5c00401 (cmd=4 param=1)`
+
+**决策**：[ADR-024](../02_design/decision_record/ADR-024-AON存活判据.md)（Accepted·已实施）。
+**任务单**：[code_task_aon存活判据.md](../03_development/archive/code_task_aon存活判据.md)。
+**基线证据**：[test_report_20261225_AON双串口基线观测.md](../04_testing/test_report_20261225_AON双串口基线观测.md)（`logs/aon/20261225/20261225_155825`）。
+
+**注意**：ADR-024 已真机通过 → 当前 P0 已推进为 ADR-025（memtrace 定时）；ADR-024 的 TODO（timeout/grace 终值、立即 FAIL、共用 timeout、pattern 仅字面）仍低优先待确认。
+
+---
+
+## ✅ 已实施·真机通过 — AON 双串口模式（ADR-023）
+
+**状态**：✅ **已实施**（Code Agent，devlog `20261225_1536`；Document Agent 复核）。离线 20 新测 OK；`--scenario aon --dry-run` exit 0。**真机通过**（`logs/aon/20261225/20261225_155825`：两串口打开、零 TX、`uart0.log`+`uart2.log` 落盘、`serial.log` 空 0 字节、power_switch 未探测、PASS）。基线观测见 [test_report_20261225_AON双串口基线观测.md](../04_testing/test_report_20261225_AON双串口基线观测.md)。
+
+**需求（用户 2026-12-25）**：新增 AON 模式，在 `config/aon.yaml` 配置 `uart0`/`uart2` 两个串口；启动时**同时打开两串口**，保存**两份日志（`uart0.log`/`uart2.log`）**；本次**不发任何命令**；`power_switch` 能力接线但**不启用**；不影响现有其它模式、不破坏当前架构。**方案 A + Q1~Q6 已确认**。
+
+**决策**：[ADR-023](../02_design/decision_record/ADR-023-AON双串口模式.md)（Accepted·已实施）。
+**任务单**：[code_task_aon双串口模式.md](../03_development/archive/code_task_aon双串口模式.md)（含锚点、验收、红线）。
+
+**实施要点**：
+- 配置：`ATS/config/aon.yaml`（`uart0`/`uart2` 显式端口，均 2000000；`power_switch.enabled: false`）+ `ATS/config/scenarios/aon.yaml`（prepare `aon_dual_serial_init`+`power_switch_init`，tasks `aon_capture`，cleanup `power_switch_close`+`aon_dual_serial_close`）+ `ATS/config/modules/aon.yaml`（`capture_duration`）。
+- `uart0`=`ctx.console`（后续 uart0 定时发 `mentrace`，**本次不实现**）；`uart2`=`ctx.aon_uart2`；启动只 `open()`、零 TX。
+- 日志：AON 写 `uart0.log`+`uart2.log`；非 AON 仍 `serial.log`（不产生 uart0/uart2 日志）。
+- `aon_capture` 占位模块按 duration 保活采集（零 TX）；`power_switch.enabled: false` 时即使 `system.yaml enabled: true` 也不探测；启用时候选排除 uart0/uart2。
+- 旧原型残留（`tests/aon_demo/`、`logs/aon/`、旧 pyc）已清理。
+
+**⏳ 待确认（低优先）**：
+- `capture_duration` 默认 60s（可配，TODO-CONFIRM）。
+- `upload.artifacts` 是否追加 `uart0.log`/`uart2.log`（本次不改）。
+- AON 场景下 `init_logger` 仍创建空 `serial.log`（是否接受该空文件）。
+- AON `power_switch` 显式端口分支未做「不得等于 uart0/uart2」校验（未来启用时需补）。
+
+---
+
 ## 🔴 P0 — photo 拍照时间异常检测（**已实施·待真机**）
 
 **状态**：✅ **已实施**（Code Agent，devlog `20261222_1401`；Document Agent 复核通过 → 需求文档 §10）。离线 11 测 OK + 真机日志回放 40 拍全部解析正常（比值 0.78~0.98、无 ⚠）。**真机实跑待确认**（跑一轮 stress 看 report detail 渲染）。

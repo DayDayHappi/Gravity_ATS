@@ -107,13 +107,19 @@ class SerialConsole:
     ``exec_async`` 从缓冲匹配业务期望。``close()`` 停止线程。
     """
 
+    # 日志通道默认值（类属性，兼容测试用 __new__ 构造的实例；ADR-023）
+    _log_channel = "serial"
+
     def __init__(self, port, baudrate=2000000, timeout=2.0,
                  ready_timeout=60, sentinel_timeout=5.0, ready_set="default",
-                 firmware_profile="default"):
+                 firmware_profile="default", log_channel="serial"):
         if serial is None:
             raise SerialError("缺少 pyserial 依赖，请先 pip install pyserial")
         self.port = port
         self.baudrate = baudrate
+        # 日志通道（ADR-023）：默认 "serial"→serial.log（逐字不变）；
+        # AON 双串口用 "uart0"/"uart2"→uart0.log/uart2.log。
+        self._log_channel = log_channel or "serial"
         self.timeout = timeout
         self.ready_timeout = ready_timeout
         self.sentinel_timeout = sentinel_timeout
@@ -230,7 +236,7 @@ class SerialConsole:
                     continue
                 text = chunk.decode("utf-8", errors="replace")
                 # 写全量日志（保留 ANSI 原始字节）
-                logger.log_serial_raw("RX<", chunk)
+                logger.log_serial_raw("RX<", chunk, channel=self._log_channel)
                 # 喂缓冲（保留原始，匹配时再按需剥离 ANSI）
                 with self._cond:
                     self._buffer_seq += 1
@@ -330,7 +336,7 @@ class SerialConsole:
         # 先记 TX 日志（开始发送时刻），再分片写入。若放在分片循环之后，TX 时间戳
         # 会记成"最后一片写完"的时刻，晚于板子回显（RX）的实时时间戳，导致
         # serial.log 里同一命令的 TX 反而晚于 RX，造成"先收后发"的假象。
-        logger.log_serial("TX>", text.rstrip("\n"))
+        logger.log_serial("TX>", text.rstrip("\n"), channel=self._log_channel)
         data = text.encode("utf-8")
         for i in range(0, len(data), _WRITE_CHUNK_BYTES):
             chunk = data[i:i + _WRITE_CHUNK_BYTES]
@@ -347,7 +353,7 @@ class SerialConsole:
             if self._ser:
                 self._ser.write(data)
                 self._ser.flush()
-        logger.log_serial_raw("TX>", data)
+        logger.log_serial_raw("TX>", data, channel=self._log_channel)
 
     # ---------- 哨兵匹配核心 ----------
 

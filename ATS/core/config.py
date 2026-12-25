@@ -65,6 +65,8 @@ _MODULE_FILE_MAP = {
     # 新固件 case 集（ADR-020）：imu_test→imu_probe、新增 key/pmic_rw/cam/led
     "utest_imu_probe": "utest", "utest_key": "utest", "utest_pmic_rw": "utest",
     "utest_cam": "utest", "utest_led": "utest",
+    # AON 双串口采集占位模块（ADR-023）
+    "aon_capture": "aon",
 }
 
 
@@ -162,6 +164,38 @@ def load_scenario(name: str, config_dir: str = None) -> dict:
     cfg = load_yaml_file(path)
     if "scenario" not in cfg:
         raise ConfigError(f"场景 {name} 缺少 scenario 段")
+    return cfg
+
+
+def _validate_aon(cfg: dict):
+    """校验 AON 环境绑定（ADR-023）：uart0/uart2 端口必填、非空、不得相同、波特率为 int。"""
+    for key in ("uart0", "uart2"):
+        sec = cfg.get(key)
+        if not isinstance(sec, dict):
+            raise ConfigError(f"aon.yaml 缺配置段: {key}")
+        port = sec.get("port")
+        if not isinstance(port, str) or not port.strip() or port.strip() == "auto":
+            raise ConfigError(f"aon.yaml [{key}].port 必填且为显式端口（不支持 auto）")
+        baud = sec.get("baudrate")
+        if isinstance(baud, bool) or not isinstance(baud, int) or baud <= 0:
+            raise ConfigError(f"aon.yaml [{key}].baudrate 应为正整数，实际 {baud!r}")
+    p0 = cfg["uart0"]["port"].strip()
+    p2 = cfg["uart2"]["port"].strip()
+    if p0 == p2:
+        raise ConfigError(f"aon.yaml uart0/uart2 端口不得相同: {p0}")
+    ps = cfg.get("power_switch")
+    if ps is not None and not isinstance(ps, dict):
+        raise ConfigError("aon.yaml power_switch 应为字典")
+
+
+def load_aon_config(config_dir: str = None) -> dict:
+    """加载并校验 AON 双串口环境绑定（``config/aon.yaml``，ADR-023）。
+
+    只由 ``aon_dual_serial_init`` 读取；其它场景零读取、零影响。
+    """
+    config_dir = config_dir or CONFIG_DIR
+    cfg = load_yaml_file(os.path.join(config_dir, "aon.yaml"))
+    _validate_aon(cfg)
     return cfg
 
 
