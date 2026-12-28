@@ -1,0 +1,2 @@
+# memtrace 模块参数（ADR-026）
+command: "memtrace"     # 发送内容（字面串；缺省常量 drivers/memtrace_commands.py）

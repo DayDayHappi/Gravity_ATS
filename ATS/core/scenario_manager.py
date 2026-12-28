@@ -29,6 +29,30 @@ class ScenarioError(Exception):
     """场景编排错误（环境不可用等）。"""
 
 
+def _parse_every_n_cycles(raw, scenario_name: str, module_name) -> int:
+    """解析/校验 task 的 ``every_n_cycles``（ADR-026）。
+
+    缺省 / None → 1（每轮执行，向后兼容）；须为正整数（排除 bool/0/负数/非数值串），
+    非法 fail-closed 抛 ``ScenarioError``（含字段名/场景名/实际值）。
+    """
+    if raw is None:
+        return 1
+    if isinstance(raw, bool):
+        raise ScenarioError(
+            f"场景 {scenario_name} 的 task {module_name} 字段 every_n_cycles 非法: {raw!r}")
+    if isinstance(raw, int):
+        val = raw
+    elif isinstance(raw, str) and raw.strip().isdigit():
+        val = int(raw.strip())
+    else:
+        raise ScenarioError(
+            f"场景 {scenario_name} 的 task {module_name} 字段 every_n_cycles 非法: {raw!r}")
+    if val <= 0:
+        raise ScenarioError(
+            f"场景 {scenario_name} 的 task {module_name} 字段 every_n_cycles 须为正整数: {raw!r}")
+    return val
+
+
 # ---------------------------------------------------------------------------
 # prepare 动作
 # ---------------------------------------------------------------------------
@@ -907,11 +931,14 @@ class ScenarioManager:
                 t = {"module": t}
             if not t.get("module"):
                 raise ScenarioError(f"场景 {default_name} 存在缺 module 的 task")
+            every_n = _parse_every_n_cycles(
+                t.get("every_n_cycles", 1), default_name, t.get("module"))
             tasks.append(Task(
                 module=t.get("module"),
                 repeat=int(t.get("repeat", 1) or 1),
                 duration=t.get("duration"),
                 override=dict(t.get("override") or {}),
+                every_n_cycles=every_n,
             ))
         if not tasks:
             raise ScenarioError(f"场景 {default_name} 的 tasks 为空")

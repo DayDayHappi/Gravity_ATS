@@ -2,6 +2,23 @@
 
 > 只保留未完成任务，按优先级。
 
+## 🔴 P0 — stress 模式按轮数定时发送 memtrace（ADR-026，已定稿·待 Code Agent 实施）
+
+**需求（用户 2026-12-25）**：stress 模式下新增一个定时发送 memtrace 的动作，**每隔（可配置）轮数发送一次**。
+
+**默认口径（细节 TODO-CONFIRM，见 ADR-026 D0）**：
+- 轮数 = `scenario.loop` 的 cycle（stress 现 `count: 40`）；触发条件 `cycle % every_n_cycles == 0`（1-based）。
+- `Task.every_n_cycles`（scenario 层，缺省 1 = 每轮，向后兼容）；`stress.yaml` tasks 末尾（rtmp 之后）追加 `- module: memtrace, repeat: 1, every_n_cycles: 5`。
+- 新模块 `memtrace`（单动作）：`console.send_raw(f"{command}\n")` 一次，不等回显/不作判据；失败/无 console 仅 warn（PASS）；命令放 `config/modules/memtrace.yaml`（缺省常量 `drivers/memtrace_commands.py`，沿用 ADR-025 配置化例外）。
+- Runner `_run_tasks` 非命中轮跳过该 task（不产生 TestResult、不改 `module_status`）；不改 `aon_capture`/AON/`serial_console`/`logger`。
+
+**决策**：[ADR-026](../02_design/decision_record/ADR-026-按轮次间隔任务与stress定时memtrace.md)（Accepted）。
+**任务单**：[code_task_stress定时memtrace.md](../03_development/archive/code_task_stress定时memtrace.md)（含锚点、验收、红线、离线测试要求）。
+
+**待确认（不阻塞先按默认实施）**：轮数定义（cycle vs task repeat）；`every_n_cycles` 默认值 5/位置；命令放 yaml 而非 commands 常量是否认可；发送失败/无 console → PASS 是否认可；命中轮是否产出一条 `memtrace` PASS 结果。
+
+---
+
 ## ✅ 已实施·真机通过 — AON uart0 定时发送 memtrace（ADR-025）
 
 **状态**：✅ **已实施**（Code Agent，devlog `20261225_1648`；Document Agent 复核）**+ 真机验证通过**（用户 2026-12-25 确认）。`config/modules/aon.yaml` 增 `memtrace.{enabled:true, interval_s:30, command:"memtrace", first_delay_s:0}`；`aon_capture.py` 增 `_MemtraceScheduler`（模块内定时、不新建线程；`_monitor` 与退化 `_wait` 两循环接入）到期 `uart0_console.send_raw(f"{command}\n")`（仅 uart0，自动记 `TX>` 入 `uart0.log`）；发送异常仅 warn 不 FAIL（不作判据）；非法配置 ERROR；PASS/FAIL detail 追加「memtrace 发送 N 次」；`aon_commands.py` 加缺省常量 `AON_MEMTRACE_*`。离线 41 测 OK。

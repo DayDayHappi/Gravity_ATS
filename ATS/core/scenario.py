@@ -33,11 +33,14 @@ class Task:
     - ``duration``: 快捷覆盖模块的「持续类」参数，经模块类属性 ``duration_key``
       映射（video→video_duration、rtmp→stream_duration）。
     - ``override``: 显式参数覆盖 dict（任意模块配置 key）。
+    - ``every_n_cycles``: 每隔 N 个 scenario cycle 执行一次（缺省 1 = 每轮；
+      须为正整数，ADR-026）。由 Runner 按 ``cycle % N == 0`` 决定是否跳过。
     """
     module: str
     repeat: int = 1
     duration: Optional[float] = None
     override: dict = field(default_factory=dict)
+    every_n_cycles: int = 1
 
 
 @dataclass

@@ -661,6 +661,10 @@ scenario:
     #       vui: "709"
     - module: rtmp
       duration: 600
+    # 每隔 N 轮（scenario loop cycle）向主串口发送一次 memtrace（ADR-026；不等回显、不作判据）
+    - module: memtrace
+      repeat: 1
+      every_n_cycles: 5        # 每隔 N 轮发送一次；TODO-CONFIRM
   cleanup:
     - health_monitor_stop       # 新增，必须最先（防止正常清理被误判为死机）
     - stop_stream

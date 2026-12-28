@@ -8,6 +8,8 @@
 职责：
 1. 按 ``scenario.tasks`` 声明顺序执行（顺序即流程，不再拓扑排序）。
 2. 每个 Task 支持 ``repeat``（重复次数，Runner 循环驱动，模块内不写 for）。
+   每次 Task 支持 ``every_n_cycles``（每隔 N 个 scenario cycle 执行一次，缺省 1=每轮；
+   ADR-026），未命中轮次跳过且不产生 TestResult。
 3. 外层 ``loop`` 支持整轮循环（count 次数 / duration 时长 / 无限）。
 4. 参数合并：module 默认(config/modules/*.yaml) + task.override + task.duration(经 duration_key)。
 5. fail-fast：依赖模块 FAIL/ERROR 则本模块 SKIP（SKIP 不阻断依赖）。
@@ -93,6 +95,13 @@ class TestRunner:
         self.module_status = {}   # 每 cycle 独立判定 fail-fast
 
         for task in self.scenario.tasks:
+            # ADR-026：每隔 N 个 cycle 执行一次（every_n_cycles 缺省 1 = 每轮）。
+            # 未命中轮次：不调用模块、不产生 TestResult、不入 module_status（不影响 fail-fast/依赖）。
+            every_n = getattr(task, "every_n_cycles", 1) or 1
+            if every_n > 1 and cycle % every_n != 0:
+                logger.debug(f"task {task.module} every_n_cycles={every_n}，"
+                             f"cycle {cycle} 跳过（非命中轮）")
+                continue
             cls = get_module_cls(task.module)
             if cls is None:
                 self._record(TestResult(
