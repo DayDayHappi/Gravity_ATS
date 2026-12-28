@@ -1,3 +1,5 @@
+# 三合一场景 vx100（拍照录像）+utest+AON 
+# 通过Apoll 透传的模式 发的命令前面都加apoll的固定前缀
 # x0 固件专用场景（`Build-MCU-094`，profile `X0_FACTORY`）：无 WiFi / eMMC / FTP / 推流。
 # 用途：x0 固件**全量功能验证**——把 stress.yaml 中**未注释的**拍照/录像命令全部纳入，
 #       外加 utest 全部 10 个 case，构成 x0 完整功能冒烟/回归场景（纯串口判据）。
